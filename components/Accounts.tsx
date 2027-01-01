@@ -24,15 +24,13 @@ import {
 } from 'lucide-react';
 import { formatearIBAN } from '../services/iban';
 import {
-  ResumenCuentas,
   SaldoCuenta,
   actualizarAliasCuenta,
   asignarMovimientosSinCuenta,
-  cargarResumenCuentas,
   crearCuenta,
   eliminarCuenta,
-  mensajeEsquemaCuentas,
 } from '../services/cuentas';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 
 interface AccountsProps {
   onError: (msg: string) => void;
@@ -82,18 +80,8 @@ const MultiLineTooltip = ({
   );
 };
 
-const vacio: ResumenCuentas = {
-  cuentas: [],
-  sinAsignar: { saldo: 0, ultimaFecha: null, numMovimientos: 0 },
-  patrimonio: 0,
-  evolucion: [],
-  evolucionMulti: [],
-  patrimonioAnual: [],
-};
-
 const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
-  const [loading, setLoading] = useState(true);
-  const [resumen, setResumen] = useState<ResumenCuentas>(vacio);
+  const { resumenCuentas: resumen, loading, refreshAll } = useFinanceData();
   const [mostrarFormNueva, setMostrarFormNueva] = useState(false);
   const [alias, setAlias] = useState('');
   const [iban, setIban] = useState('');
@@ -113,26 +101,11 @@ const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
     else if (type === 'error') onError(msg);
   };
 
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const data = await cargarResumenCuentas();
-      setResumen(data);
-      setCuentaAsignar((prev) =>
-        data.cuentas.some((c) => c.id === prev) ? prev : data.cuentas[0]?.id || ''
-      );
-    } catch (err: any) {
-      console.error(err);
-      onError(mensajeEsquemaCuentas(err) || err.message || 'Error cargando cuentas');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    setCuentaAsignar((prev) =>
+      resumen.cuentas.some((c) => c.id === prev) ? prev : resumen.cuentas[0]?.id || ''
+    );
+  }, [resumen.cuentas]);
 
   const handleCrear = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,7 +116,7 @@ const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
       setIban('');
       setMostrarFormNueva(false);
       notify(`Cuenta "${creada.alias}" añadida correctamente.`, 'success');
-      await fetchData();
+      await refreshAll();
     } catch (err: any) {
       onError(err.message || 'No se pudo crear la cuenta');
     } finally {
@@ -159,7 +132,7 @@ const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
       await actualizarAliasCuenta(editandoCuenta.id, aliasEditado);
       notify('Nombre de la cuenta actualizado.', 'success');
       setEditandoCuenta(null);
-      await fetchData();
+      await refreshAll();
     } catch (err: any) {
       onError(err.message || 'No se pudo actualizar el nombre de la cuenta');
     } finally {
@@ -179,7 +152,7 @@ const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
         'success'
       );
       setEliminandoCuenta(null);
-      await fetchData();
+      await refreshAll();
     } catch (err: any) {
       onError(err.message || 'No se pudo eliminar la cuenta');
     } finally {
@@ -197,7 +170,7 @@ const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
       } else {
         notify(`${n} movimiento${n === 1 ? '' : 's'} asignado${n === 1 ? '' : 's'} correctamente.`, 'success');
       }
-      await fetchData();
+      await refreshAll();
     } catch (err: any) {
       onError(err.message || 'No se pudieron asignar los movimientos');
     } finally {

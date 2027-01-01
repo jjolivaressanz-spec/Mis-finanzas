@@ -11,8 +11,7 @@ import {
 } from 'recharts';
 import { BarChart3, ArrowUp, ArrowDown, ArrowRight, ChevronDown, Tag } from 'lucide-react';
 import { formatCurrency } from '../services/supabase';
-import { fetchMovimientosFiltrados } from '../services/movimientos';
-import { MovimientoRaw } from '../types';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 import AccountSelector from './AccountSelector';
 
 interface EvolutionStudiesProps {
@@ -112,34 +111,21 @@ const EvolutionStudies: React.FC<EvolutionStudiesProps> = ({
   onAccountChange,
   onError,
 }) => {
-  const [loading, setLoading] = useState(true);
-  const [movimientos, setMovimientos] = useState<MovimientoRaw[]>([]);
+  const { movimientos: todosMovimientos, loading, error } = useFinanceData();
   const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<string>('');
 
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      setLoading(true);
-      try {
-        const rows = await fetchMovimientosFiltrados({
-          cuentaId: selectedAccountId,
-          select: 'id, categoria, concepto_reducido, movimiento, importe, anyo',
-        });
-        if (!active) return;
-        setMovimientos(rows);
-      } catch (err: any) {
-        console.error(err);
-        if (active) onError(err.message || 'Error cargando datos de evolución');
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    load();
-    return () => {
-      active = false;
-    };
+    if (error) onError(error);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedAccountId]);
+  }, [error]);
+
+  const movimientos = useMemo(
+    () =>
+      selectedAccountId
+        ? todosMovimientos.filter((m) => m.cuenta_id === selectedAccountId)
+        : todosMovimientos,
+    [todosMovimientos, selectedAccountId]
+  );
 
   const categoriasDisponibles = useMemo(() => {
     const set = new Set<string>();

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Download,
   Upload,
@@ -11,8 +11,7 @@ import {
   Landmark,
 } from 'lucide-react';
 import { supabase } from '../services/supabase';
-import { fetchTodosPaginado } from '../services/movimientos';
-import { listarCuentas } from '../services/cuentas';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 
 interface SettingsViewProps {
   onNotify: (msg: string, type: 'success' | 'error' | 'info') => void;
@@ -44,13 +43,17 @@ interface BackupPayload {
 }
 
 const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
-  const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState({
-    cuentas: 0,
-    movimientos: 0,
-    reglas: 0,
-    genericas: 0,
-  });
+  const { cuentas, reglas, movimientos, loading, refreshAll } = useFinanceData();
+
+  const stats = useMemo(
+    () => ({
+      cuentas: cuentas.length,
+      movimientos: movimientos.length,
+      reglas: reglas.length,
+      genericas: reglas.filter((r) => r.es_generica).length,
+    }),
+    [cuentas, movimientos, reglas]
+  );
 
   const [exporting, setExporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -59,61 +62,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   const [processingAction, setProcessingAction] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const loadStats = async () => {
-    setLoading(true);
-    try {
-      const [cuentasRes, movsRes, reglasRes, genRes] = await Promise.all([
-        supabase.from('cuentas').select('id', { count: 'exact', head: true }),
-        supabase.from('movimientos_bancarios').select('id', { count: 'exact', head: true }),
-        supabase.from('diccionario_categorias').select('id', { count: 'exact', head: true }),
-        supabase
-          .from('diccionario_categorias')
-          .select('id', { count: 'exact', head: true })
-          .eq('es_generica', true),
-      ]);
-
-      setStats({
-        cuentas: cuentasRes.count ?? 0,
-        movimientos: movsRes.count ?? 0,
-        reglas: reglasRes.count ?? 0,
-        genericas: genRes.count ?? 0,
-      });
-    } catch (err: any) {
-      onNotify(err.message || 'Error cargando estadísticas', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadStats();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleExport = async () => {
+  const handleExport = () => {
     setExporting(true);
     try {
-      const [cuentas, reglas, movimientos] = await Promise.all([
-        listarCuentas(),
-        fetchTodosPaginado<any>((from, to) =>
-          supabase
-            .from('diccionario_categorias')
-            .select('patron, categoria, concepto_reducido, es_generica')
-            .order('categoria', { ascending: true })
-            .range(from, to)
-        ),
-        fetchTodosPaginado<any>((from, to) =>
-          supabase
-            .from('movimientos_bancarios')
-            .select(
-              'fecha, fecha_valor, movimiento, mas_datos, importe, saldo, categoria, concepto_reducido, cuenta_id'
-            )
-            .order('fecha', { ascending: true })
-            .order('id', { ascending: true })
-            .range(from, to)
-        ),
-      ]);
-
       const ibanById = new Map(cuentas.map((c) => [c.id, c.iban]));
       const payload: BackupPayload = {
         version: 1,
@@ -127,13 +78,13 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         })),
         movimientos: movimientos.map((m) => ({
           fecha: m.fecha,
-          fecha_valor: m.fecha_valor,
+          fecha_valor: m.fecha_valor ?? null,
           movimiento: m.movimiento,
-          mas_datos: m.mas_datos,
+          mas_datos: m.mas_datos ?? null,
           importe: Number(m.importe),
-          saldo: m.saldo !== null ? Number(m.saldo) : null,
+          saldo: m.saldo !== null && m.saldo !== undefined ? Number(m.saldo) : null,
           categoria: m.categoria,
-          concepto_reducido: m.concepto_reducido,
+          concepto_reducido: m.concepto_reducido ?? null,
           cuenta_iban: m.cuenta_id ? ibanById.get(m.cuenta_id) ?? null : null,
         })),
       };
@@ -261,7 +212,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
 
       onNotify('Copia de seguridad restaurada correctamente.', 'success');
       setPendingBackup(null);
-      await loadStats();
+      await refreshAll();
     } catch (err: any) {
       onNotify(err.message || 'No se pudo restaurar la copia de seguridad', 'error');
     } finally {
@@ -308,7 +259,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
       }
 
       setConfirmAction(null);
-      await loadStats();
+      await refreshAll();
     } catch (err: any) {
       onNotify(err.message || 'Error ejecutando la acción', 'error');
     } finally {

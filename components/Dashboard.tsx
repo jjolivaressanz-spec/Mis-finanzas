@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { formatCurrency, getMonthName, formatPercent } from '../services/supabase';
 import { FilterState, ResumenMensual, GastoCategoria } from '../types';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip } from 'recharts';
@@ -14,10 +14,8 @@ import {
 } from 'lucide-react';
 import PeriodSelector from './PeriodSelector';
 import AccountSelector from './AccountSelector';
-import { cargarResumenCuentas } from '../services/cuentas';
-import { fetchMovimientosFiltrados, fetchUltimaActualizacion } from '../services/movimientos';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 
-// Paleta sobria y armónica para gráficas financieras
 const COLORS = [
   '#2563eb',
   '#0d9488',
@@ -60,11 +58,6 @@ interface CategoryGroup {
   total: number;
 }
 
-interface ProcessedTableData {
-  income: CategoryGroup[];
-  expenses: CategoryGroup[];
-}
-
 interface RenderCategoryGroupProps {
   group: CategoryGroup;
   isIncome: boolean;
@@ -87,7 +80,6 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
 
   return (
     <React.Fragment>
-      {/* Category Header */}
       <tr className="bg-zinc-50/90 dark:bg-zinc-800/40">
         <td colSpan={4} className="px-5 py-2.5 border-b border-zinc-200/70 dark:border-zinc-800">
           <div className="flex justify-between items-center">
@@ -99,7 +91,6 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
         </td>
       </tr>
 
-      {/* Concepts */}
       {group.concepts.map((concept) => {
         const rowKey = `${group.name}|${concept.name}`;
         const isExpanded = expandedKeys.has(rowKey);
@@ -159,7 +150,6 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
               </td>
             </tr>
 
-            {/* Expanded Details */}
             {isExpanded &&
               concept.details.map((detail, dIdx) => (
                 <tr
@@ -196,92 +186,58 @@ const Dashboard: React.FC<DashboardProps> = ({
   onAccountChange,
   onError,
 }) => {
-  const [loading, setLoading] = useState(true);
-  const [resumen, setResumen] = useState<ResumenMensual | null>(null);
-  const [gastosCategoria, setGastosCategoria] = useState<GastoCategoria[]>([]);
-  const [tableData, setTableData] = useState<ProcessedTableData>({ income: [], expenses: [] });
+  const { movimientos, resumenCuentas, loading, error, getUltimaActualizacion } = useFinanceData();
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
-  const [lastUpdate, setLastUpdate] = useState<string | null>(null);
-  const [patrimonio, setPatrimonio] = useState<number | null>(null);
-  const [patrimonioLabel, setPatrimonioLabel] = useState<string>('Patrimonio');
 
-  const fetchData = async () => {
-    setLoading(true);
+  useEffect(() => {
+    if (error) onError(error);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [error]);
+
+  useEffect(() => {
     setExpandedKeys(new Set());
-    try {
-      const [rawMovs, ultimaFecha, resumenCuentas] = await Promise.all([
-        fetchMovimientosFiltrados({
-          cuentaId: selectedAccountId,
-          anyo: filter.year,
-          mes: filter.month,
-          select: 'id, categoria, concepto_reducido, movimiento, importe',
-        }),
-        fetchUltimaActualizacion(selectedAccountId),
-        cargarResumenCuentas().catch((err) => {
-          console.error(err);
-          return null;
-        }),
-      ]);
+  }, [filter, selectedAccountId]);
 
-      let ingresos = 0;
-      let gastos = 0;
-      const mapaGastos = new Map<string, number>();
+  const { resumen, gastosCategoria, tableData } = useMemo(() => {
+    const rawMovs = movimientos.filter(
+      (m) =>
+        m.anyo === filter.year &&
+        m.mes === filter.month &&
+        (!selectedAccountId || m.cuenta_id === selectedAccountId)
+    );
 
-      for (const m of rawMovs) {
-        const imp = Number(m.importe) || 0;
-        if (imp >= 0) {
-          ingresos += imp;
-        } else {
-          const absImp = Math.abs(imp);
-          gastos += absImp;
-          const cat = m.categoria || 'Sin clasificar';
-          mapaGastos.set(cat, (mapaGastos.get(cat) ?? 0) + absImp);
-        }
-      }
+    let ingresos = 0;
+    let gastos = 0;
+    const mapaGastos = new Map<string, number>();
 
-      if (rawMovs.length > 0) {
-        setResumen({
-          ingresos,
-          gastos,
-          balance_neto: ingresos - gastos,
-          anyo: filter.year,
-          mes: filter.month,
-        });
+    for (const m of rawMovs) {
+      const imp = Number(m.importe) || 0;
+      if (imp >= 0) {
+        ingresos += imp;
       } else {
-        setResumen(null);
+        const absImp = Math.abs(imp);
+        gastos += absImp;
+        const cat = m.categoria || 'Sin clasificar';
+        mapaGastos.set(cat, (mapaGastos.get(cat) ?? 0) + absImp);
       }
-
-      const catArr: GastoCategoria[] = Array.from(mapaGastos.entries())
-        .map(([categoria, total_gastado]) => ({ categoria, total_gastado }))
-        .sort((a, b) => b.total_gastado - a.total_gastado);
-      setGastosCategoria(catArr);
-
-      processTableData(rawMovs);
-      setLastUpdate(ultimaFecha);
-
-      if (resumenCuentas) {
-        if (selectedAccountId) {
-          const cuenta = resumenCuentas.cuentas.find((c) => c.id === selectedAccountId);
-          setPatrimonio(cuenta ? cuenta.saldo : null);
-          setPatrimonioLabel(cuenta ? `Saldo · ${cuenta.alias}` : 'Saldo Cuenta');
-        } else {
-          setPatrimonio(resumenCuentas.patrimonio);
-          setPatrimonioLabel('Patrimonio');
-        }
-      } else {
-        setPatrimonio(null);
-        setPatrimonioLabel('Patrimonio');
-      }
-    } catch (err: any) {
-      console.error(err);
-      onError(err.message || 'Error cargando datos del dashboard');
-    } finally {
-      setLoading(false);
     }
-  };
 
-  const processTableData = (rows: any[]) => {
-    const buildGroups = (filteredRows: any[]): CategoryGroup[] => {
+    const resumenCalc: ResumenMensual | null =
+      rawMovs.length > 0
+        ? {
+            ingresos,
+            gastos,
+            balance_neto: ingresos - gastos,
+            anyo: filter.year,
+            mes: filter.month,
+          }
+        : null;
+
+    const catArr: GastoCategoria[] = Array.from(mapaGastos.entries())
+      .map(([categoria, total_gastado]) => ({ categoria, total_gastado }))
+      .sort((a, b) => b.total_gastado - a.total_gastado);
+
+    const buildGroups = (filteredRows: typeof rawMovs): CategoryGroup[] => {
       const categories: Record<
         string,
         Record<
@@ -290,7 +246,7 @@ const Dashboard: React.FC<DashboardProps> = ({
         >
       > = {};
 
-      filteredRows.forEach((row) => {
+      for (const row of filteredRows) {
         const cat = row.categoria || 'Sin clasificar';
         const concept = row.concepto_reducido || row.movimiento || 'Varios';
         const origin = row.movimiento;
@@ -300,7 +256,6 @@ const Dashboard: React.FC<DashboardProps> = ({
         if (!categories[cat][concept]) {
           categories[cat][concept] = { total: 0, count: 0, breakdown: {} };
         }
-
         categories[cat][concept].total += amount;
         categories[cat][concept].count += 1;
 
@@ -309,7 +264,7 @@ const Dashboard: React.FC<DashboardProps> = ({
         }
         categories[cat][concept].breakdown[origin].total += amount;
         categories[cat][concept].breakdown[origin].count += 1;
-      });
+      }
 
       return Object.keys(categories)
         .map((catName) => {
@@ -341,23 +296,39 @@ const Dashboard: React.FC<DashboardProps> = ({
             percentage: catTotal > 0 ? (c.total / catTotal) * 100 : 0,
           }));
 
-          return {
-            name: catName,
-            concepts: conceptsArr,
-            total: catTotal,
-          };
+          return { name: catName, concepts: conceptsArr, total: catTotal };
         })
         .sort((a, b) => b.total - a.total);
     };
 
-    const incomeRows = rows.filter((r) => Number(r.importe) >= 0);
-    const expenseRows = rows.filter((r) => Number(r.importe) < 0);
+    return {
+      resumen: resumenCalc,
+      gastosCategoria: catArr,
+      tableData: {
+        income: buildGroups(rawMovs.filter((r) => r.importe >= 0)),
+        expenses: buildGroups(rawMovs.filter((r) => r.importe < 0)),
+      },
+    };
+  }, [movimientos, filter.year, filter.month, selectedAccountId]);
 
-    setTableData({
-      income: buildGroups(incomeRows),
-      expenses: buildGroups(expenseRows),
-    });
-  };
+  const lastUpdate = useMemo(
+    () => getUltimaActualizacion(selectedAccountId),
+    [getUltimaActualizacion, selectedAccountId]
+  );
+
+  const { patrimonio, patrimonioLabel } = useMemo(() => {
+    if (selectedAccountId) {
+      const cuenta = resumenCuentas.cuentas.find((c) => c.id === selectedAccountId);
+      return {
+        patrimonio: cuenta ? cuenta.saldo : null,
+        patrimonioLabel: cuenta ? `Saldo · ${cuenta.alias}` : 'Saldo Cuenta',
+      };
+    }
+    return {
+      patrimonio: resumenCuentas.patrimonio,
+      patrimonioLabel: 'Patrimonio',
+    };
+  }, [resumenCuentas, selectedAccountId]);
 
   const toggleRow = (category: string, concept: string) => {
     const key = `${category}|${concept}`;
@@ -367,14 +338,9 @@ const Dashboard: React.FC<DashboardProps> = ({
     setExpandedKeys(newExpanded);
   };
 
-  useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, selectedAccountId]);
-
   const totalExpenses = gastosCategoria.reduce((sum, item) => sum + Math.abs(item.total_gastado), 0);
 
-  if (loading && !resumen && gastosCategoria.length === 0) {
+  if (loading && movimientos.length === 0) {
     return (
       <div className="space-y-6 w-full">
         <div className="h-14 bg-zinc-200/70 dark:bg-zinc-800/70 rounded-xl w-full animate-pulse" />
@@ -399,7 +365,6 @@ const Dashboard: React.FC<DashboardProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header limpio estilo macOS / Mercury */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-2 border-b border-zinc-200/80 dark:border-zinc-800/80">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
@@ -448,7 +413,6 @@ const Dashboard: React.FC<DashboardProps> = ({
         </div>
       ) : (
         <>
-          {/* KPI Cards sobrias */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
               <div className="flex items-center justify-between">
@@ -507,7 +471,6 @@ const Dashboard: React.FC<DashboardProps> = ({
             </div>
           </div>
 
-          {/* Donut de gastos */}
           {gastosCategoria.length > 0 && (
             <div className="bg-white dark:bg-zinc-900 p-6 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
               <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-5">
@@ -528,6 +491,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                         dataKey="total_gastado"
                         nameKey="categoria"
                         stroke="none"
+                        isAnimationActive={false}
                       >
                         {gastosCategoria.map((_entry, index) => (
                           <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
@@ -593,7 +557,6 @@ const Dashboard: React.FC<DashboardProps> = ({
             </div>
           )}
 
-          {/* Tabla de desglose */}
           <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden">
             <div className="px-5 py-4 border-b border-zinc-200/70 dark:border-zinc-800">
               <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">

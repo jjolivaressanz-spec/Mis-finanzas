@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { Calendar, ChevronDown, Loader2, AlertCircle } from 'lucide-react';
-import { fetchAnyosDisponibles } from '../services/movimientos';
+import React, { useEffect, useMemo } from 'react';
+import { Calendar, ChevronDown, Loader2 } from 'lucide-react';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 
 interface YearSelectorProps {
   selectedYear: number;
@@ -15,61 +15,27 @@ const YearSelector: React.FC<YearSelectorProps> = ({
   onChange,
   className = '',
 }) => {
-  const [years, setYears] = useState<number[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const { loading, getAnyosDisponibles } = useFinanceData();
+
+  const years = useMemo(() => {
+    const list = getAnyosDisponibles(selectedAccountId);
+    return list.length > 0 ? list : [new Date().getFullYear()];
+  }, [getAnyosDisponibles, selectedAccountId]);
 
   useEffect(() => {
-    let active = true;
-    const fetchYears = async () => {
-      setLoading(true);
-      setError(false);
-      try {
-        const availableYears = await fetchAnyosDisponibles(selectedAccountId);
-        if (!active) return;
-
-        if (availableYears.length > 0) {
-          setYears(availableYears);
-          const maxYear = availableYears[0];
-          if (!availableYears.includes(selectedYear)) {
-            onChange(maxYear);
-          }
-        } else {
-          setYears([new Date().getFullYear()]);
-        }
-      } catch (err) {
-        console.error('Error fetching years:', err);
-        if (active) {
-          setError(true);
-          setYears([new Date().getFullYear(), new Date().getFullYear() - 1]);
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    fetchYears();
-    return () => {
-      active = false;
-    };
+    if (years.length > 0 && !years.includes(selectedYear)) {
+      onChange(years[0]);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedAccountId]);
+  }, [years]);
 
-  if (loading) {
+  if (loading && years.length === 0) {
     return (
       <div
         className={`flex items-center gap-2 h-9 px-3 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg opacity-70 cursor-wait ${className}`}
       >
         <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400" />
         <div className="h-3.5 w-10 bg-zinc-200 dark:bg-zinc-800 rounded animate-pulse" />
-      </div>
-    );
-  }
-
-  if (error && years.length === 0) {
-    return (
-      <div className="text-rose-500 text-xs flex items-center" title="Error cargando años">
-        <AlertCircle className="w-4 h-4" />
       </div>
     );
   }

@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { supabase } from '../services/supabase';
-import { fetchTodosPaginado } from '../services/movimientos';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 import { DiccionarioItem } from '../types';
 import ComboBox from './ComboBox';
 import {
@@ -36,9 +36,7 @@ const emptyForm: RuleFormState = {
 };
 
 const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
-  const [rules, setRules] = useState<DiccionarioItem[]>([]);
-  const [allCategories, setAllCategories] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { reglas: rules, allCategories, loading, refreshReglas, refreshAll } = useFinanceData();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -50,55 +48,6 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
 
   const [deletingRule, setDeletingRule] = useState<DiccionarioItem | null>(null);
   const [isReprocessing, setIsReprocessing] = useState(false);
-
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const [rulesData, movCatsData] = await Promise.all([
-        fetchTodosPaginado<DiccionarioItem>((from, to) =>
-          supabase
-            .from('diccionario_categorias')
-            .select('id, patron, categoria, concepto_reducido, es_generica, user_id')
-            .order('categoria', { ascending: true })
-            .order('patron', { ascending: true })
-            .range(from, to)
-        ),
-        fetchTodosPaginado<{ categoria: string | null }>((from, to) =>
-          supabase
-            .from('movimientos_bancarios')
-            .select('categoria')
-            .not('categoria', 'is', null)
-            .range(from, to)
-        ),
-      ]);
-
-      const normalizedRules = rulesData.map((r) => ({
-        ...r,
-        es_generica: Boolean(r.es_generica),
-      }));
-      setRules(normalizedRules);
-
-      const catsFromRules = normalizedRules.map((r) => r.categoria).filter(Boolean);
-      const catsFromMovs = movCatsData
-        .map((m) => m.categoria)
-        .filter((c): c is string => Boolean(c));
-      const uniqueCats = Array.from(new Set<string>([...catsFromRules, ...catsFromMovs]))
-        .filter((c) => c !== 'Sin clasificar')
-        .sort((a, b) => a.localeCompare(b, 'es'));
-
-      setAllCategories(uniqueCats);
-    } catch (err: any) {
-      console.error(err);
-      onNotify(err.message || 'Error al cargar datos del diccionario', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const ruleCategories = useMemo(
     () =>
@@ -222,7 +171,7 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
       }
 
       closeFormModal();
-      await fetchData();
+      await refreshReglas();
     } catch (err: any) {
       onNotify(err.message || 'Error al guardar la regla', 'error');
     } finally {
@@ -241,7 +190,7 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
       if (error) throw error;
       onNotify('Regla eliminada', 'success');
       setDeletingRule(null);
-      await fetchData();
+      await refreshReglas();
     } catch (err: any) {
       onNotify(err.message || 'Error al eliminar la regla', 'error');
     }
@@ -252,6 +201,7 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
     try {
       const { error } = await supabase.rpc('reprocesar_todo_diccionario');
       if (error) throw error;
+      await refreshAll();
       onNotify(
         `Reglas aplicadas a todos los movimientos (${rules.length} regla${
           rules.length === 1 ? '' : 's'

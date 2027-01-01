@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { Calendar, ChevronDown, Loader2, AlertCircle } from 'lucide-react';
-import { fetchPeriodosDisponibles, PeriodoDisponible } from '../services/movimientos';
+import React, { useEffect, useMemo } from 'react';
+import { Calendar, ChevronDown, Loader2 } from 'lucide-react';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 
 interface PeriodSelectorProps {
   selectedYear: number;
@@ -17,50 +17,31 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({
   onChange,
   className = '',
 }) => {
-  const [periods, setPeriods] = useState<PeriodoDisponible[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const { loading, getPeriodosDisponibles } = useFinanceData();
 
-  useEffect(() => {
-    let active = true;
-    const fetchPeriods = async () => {
-      setLoading(true);
-      setError(false);
-      try {
-        const periodData = await fetchPeriodosDisponibles(selectedAccountId);
-        if (!active) return;
-
-        setPeriods(periodData);
-        if (periodData.length > 0) {
-          const exists = periodData.some(
-            (p) => p.anyo === selectedYear && p.mes === selectedMonth
-          );
-          if (!exists) {
-            onChange(periodData[0].anyo, periodData[0].mes);
-          }
-        }
-      } catch (err) {
-        console.error('Error fetching periods:', err);
-        if (active) setError(true);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    fetchPeriods();
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedAccountId]);
-
-  const availableYears = Array.from(new Set(periods.map((p) => p.anyo))).sort(
-    (a: number, b: number) => b - a
+  const periods = useMemo(
+    () => getPeriodosDisponibles(selectedAccountId),
+    [getPeriodosDisponibles, selectedAccountId]
   );
 
-  const availableMonths = periods
-    .filter((p) => p.anyo === selectedYear)
-    .sort((a, b) => b.mes - a.mes);
+  useEffect(() => {
+    if (periods.length === 0) return;
+    const exists = periods.some((p) => p.anyo === selectedYear && p.mes === selectedMonth);
+    if (!exists) {
+      onChange(periods[0].anyo, periods[0].mes);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [periods]);
+
+  const availableYears = useMemo(
+    () => Array.from(new Set<number>(periods.map((p) => p.anyo))).sort((a, b) => b - a),
+    [periods]
+  );
+
+  const availableMonths = useMemo(
+    () => periods.filter((p) => p.anyo === selectedYear).sort((a, b) => b.mes - a.mes),
+    [periods, selectedYear]
+  );
 
   const handleYearChange = (newYear: number) => {
     const monthsForNewYear = periods.filter((p) => p.anyo === newYear);
@@ -76,25 +57,13 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({
     }
   };
 
-  if (loading) {
+  if (loading && periods.length === 0) {
     return (
       <div
         className={`flex items-center gap-2 h-9 px-3 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg opacity-70 cursor-wait ${className}`}
       >
         <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400" />
         <div className="h-3.5 w-20 bg-zinc-200 dark:bg-zinc-800 rounded animate-pulse" />
-      </div>
-    );
-  }
-
-  if (error && periods.length === 0) {
-    return (
-      <div
-        className="text-rose-600 text-xs flex items-center gap-1 bg-rose-50 dark:bg-rose-950/30 px-2.5 h-9 rounded-lg border border-rose-200 dark:border-rose-900"
-        title="Error cargando periodos"
-      >
-        <AlertCircle className="w-3.5 h-3.5" />
-        <span>Error</span>
       </div>
     );
   }

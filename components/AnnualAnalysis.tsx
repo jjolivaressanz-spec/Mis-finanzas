@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { formatCurrency } from '../services/supabase';
 import {
   ChevronRight,
@@ -13,10 +13,7 @@ import {
 } from 'lucide-react';
 import YearSelector from './YearSelector';
 import AccountSelector from './AccountSelector';
-import { Cuenta, listarCuentas } from '../services/cuentas';
-import { fetchMovimientosFiltrados } from '../services/movimientos';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 
 interface AnnualAnalysisProps {
   selectedAccountId: string | null;
@@ -59,47 +56,26 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
   onAccountChange,
   onError,
 }) => {
+  const { movimientos, cuentas, loading, error } = useFinanceData();
   const [year, setYear] = useState(new Date().getFullYear());
-  const [loading, setLoading] = useState(true);
   const [isReducedView, setIsReducedView] = useState(false);
-  const [cuentas, setCuentas] = useState<Cuenta[]>([]);
-  const [data, setData] = useState<FinancialData>({
-    income: [],
-    expenses: [],
-    totalIncomeByMonth: Array(12).fill(0),
-    totalIncomeYear: 0,
-    totalExpenseByMonth: Array(12).fill(0),
-    totalExpenseYear: 0,
-  });
-
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    listarCuentas()
-      .then(setCuentas)
-      .catch((err) => console.error(err));
-  }, []);
+    if (error) onError(error);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [error]);
 
-  const fetchAnnualData = async () => {
-    setLoading(true);
+  useEffect(() => {
     setExpandedKeys(new Set());
-    try {
-      const rows = await fetchMovimientosFiltrados({
-        cuentaId: selectedAccountId,
-        anyo: year,
-        select: 'id, categoria, concepto_reducido, movimiento, importe, mes',
-      });
-      processData(rows);
-    } catch (err: any) {
-      console.error(err);
-      onError(err.message || 'Error cargando análisis anual');
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [year, selectedAccountId]);
 
-  const processData = (raw: any[]) => {
-    const buildMatrix = (rows: any[]) => {
+  const data = useMemo<FinancialData>(() => {
+    const raw = movimientos.filter(
+      (m) => m.anyo === year && (!selectedAccountId || m.cuenta_id === selectedAccountId)
+    );
+
+    const buildMatrix = (rows: typeof raw) => {
       const categories: Record<
         string,
         Record<
@@ -183,11 +159,8 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
         .sort((a, b) => b.grandTotal - a.grandTotal);
     };
 
-    const incomeRows = raw.filter((r) => Number(r.importe) >= 0);
-    const expenseRows = raw.filter((r) => Number(r.importe) < 0);
-
-    const incomeGroups = buildMatrix(incomeRows);
-    const expenseGroups = buildMatrix(expenseRows);
+    const incomeGroups = buildMatrix(raw.filter((r) => r.importe >= 0));
+    const expenseGroups = buildMatrix(raw.filter((r) => r.importe < 0));
 
     const totalIncomeByMonth = Array(12).fill(0);
     let totalIncomeYear = 0;
@@ -203,15 +176,15 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
       totalExpenseYear += g.grandTotal;
     });
 
-    setData({
+    return {
       income: incomeGroups,
       expenses: expenseGroups,
       totalIncomeByMonth,
       totalIncomeYear,
       totalExpenseByMonth,
       totalExpenseYear,
-    });
-  };
+    };
+  }, [movimientos, year, selectedAccountId]);
 
   const toggleRow = (type: 'income' | 'expense', category: string, concept: string) => {
     const key = `${type}|${category}|${concept}`;
@@ -225,7 +198,11 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
     ? cuentas.find((c) => c.id === selectedAccountId)?.alias ?? null
     : null;
 
-  const generatePDF = () => {
+  const generatePDF = async () => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
 
     doc.setFillColor(250, 250, 250);
@@ -565,11 +542,6 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
     const suffix = selectedAccountAlias ? `_${selectedAccountAlias.replace(/\s+/g, '_')}` : '';
     doc.save(`Analisis_Anual_${year}${suffix}.pdf`);
   };
-
-  useEffect(() => {
-    fetchAnnualData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year, selectedAccountId]);
 
   const monthLabels = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 

@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Landmark, ChevronDown } from 'lucide-react';
-import { Cuenta, listarCuentas } from '../services/cuentas';
+import { Cuenta } from '../services/cuentas';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 
 interface AccountSelectorProps {
   selectedAccountId: string | null;
@@ -15,16 +16,9 @@ const AccountSelector: React.FC<AccountSelectorProps> = ({
   cuentas: cuentasProp,
   className = '',
 }) => {
-  const [cuentasLocal, setCuentasLocal] = useState<Cuenta[]>([]);
+  const { cuentas: cuentasCtx } = useFinanceData();
+  const cuentas = cuentasProp ?? cuentasCtx;
 
-  useEffect(() => {
-    if (cuentasProp) return;
-    listarCuentas()
-      .then(setCuentasLocal)
-      .catch((err) => console.error('Error cargando cuentas:', err));
-  }, [cuentasProp]);
-
-  const cuentas = cuentasProp ?? cuentasLocal;
   if (cuentas.length === 0) return null;
 
   return (

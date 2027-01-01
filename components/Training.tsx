@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { supabase, formatCurrency } from '../services/supabase';
-import { fetchTodosPaginado } from '../services/movimientos';
 import { coincideAlgunaRegla } from '../services/clasificacion';
-import { MovimientoRaw, DiccionarioItem } from '../types';
+import { useFinanceData } from '../contexts/FinanceDataContext';
+import { MovimientoRaw } from '../types';
 import ComboBox from './ComboBox';
 import {
   CheckCircle2,
@@ -30,9 +30,13 @@ function primerDiaMesAnteriorISO(): string {
 }
 
 const Training: React.FC<TrainingProps> = ({ onNotify }) => {
-  const [items, setItems] = useState<MovimientoRaw[]>([]);
-  const [dictionary, setDictionary] = useState<DiccionarioItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    movimientos,
+    reglas: dictionary,
+    loading,
+    refreshing,
+    refreshAll,
+  } = useFinanceData();
 
   const [filters, setFilters] = useState({
     search: '',
@@ -51,47 +55,19 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [processingMsg, setProcessingMsg] = useState('');
 
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const [dictData, candidateMovs] = await Promise.all([
-        fetchTodosPaginado<DiccionarioItem>((from, to) =>
-          supabase
-            .from('diccionario_categorias')
-            .select('id, patron, categoria, concepto_reducido, es_generica')
-            .order('concepto_reducido', { ascending: true })
-            .range(from, to)
-        ),
-        fetchTodosPaginado<MovimientoRaw>((from, to) =>
-          supabase
-            .from('movimientos_bancarios')
-            .select('id, fecha, movimiento, mas_datos, importe, categoria, concepto_reducido, anyo, mes')
-            .or('categoria.eq.Sin clasificar,importe.gt.0')
-            .order('fecha', { ascending: false })
-            .order('id', { ascending: true })
-            .range(from, to)
-        ),
-      ]);
-
-      const reglas = dictData.map((r) => ({ ...r, es_generica: Boolean(r.es_generica) }));
-      setDictionary(reglas);
-
-      const pendientes = candidateMovs.filter(
-        (mov) => !coincideAlgunaRegla(mov.movimiento, reglas)
-      );
-      setItems(pendientes);
-    } catch (err: any) {
-      console.error(err);
-      onNotify(err.message || 'Error cargando datos del sistema', 'error');
-    } finally {
-      setLoading(false);
+  // Pendientes = sin coincidencia en ninguna regla (incluye ingresos sin regla),
+  // derivados en memoria instantáneamente y ordenados de más reciente a más antiguo.
+  const items = useMemo(() => {
+    const pendientes: MovimientoRaw[] = [];
+    for (let i = movimientos.length - 1; i >= 0; i--) {
+      const mov = movimientos[i];
+      if (mov.categoria !== 'Sin clasificar' && mov.importe <= 0) continue;
+      if (!coincideAlgunaRegla(mov.movimiento, dictionary)) {
+        pendientes.push(mov);
+      }
     }
-  };
-
-  useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return pendientes;
+  }, [movimientos, dictionary]);
 
   const filteredItems = useMemo(() => {
     const q = filters.search.trim().toLowerCase();
@@ -175,7 +151,7 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
 
       onNotify(`Regla creada para "${concepto}". Sistema actualizado.`, 'success');
       closeModal();
-      await fetchData();
+      await refreshAll();
     } catch (err: any) {
       console.error(err);
       onNotify(err.message || 'Error al guardar la clasificación', 'error');
@@ -221,11 +197,13 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
           </p>
         </div>
         <button
-          onClick={fetchData}
-          disabled={loading}
+          onClick={refreshAll}
+          disabled={loading || refreshing}
           className="h-9 px-3.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-[13px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors shrink-0"
         >
-          <RefreshCw className={`w-3.5 h-3.5 text-zinc-500 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw
+            className={`w-3.5 h-3.5 text-zinc-500 ${loading || refreshing ? 'animate-spin' : ''}`}
+          />
           Actualizar
         </button>
       </div>

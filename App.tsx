@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import Layout from './components/Layout';
 import Dashboard from './components/Dashboard';
 import Training from './components/Training';
@@ -6,12 +6,14 @@ import AnnualAnalysis from './components/AnnualAnalysis';
 import EvolutionStudies from './components/EvolutionStudies';
 import DictionaryManager from './components/DictionaryManager';
 import Accounts from './components/Accounts';
-import ImportDashboard from './components/ImportDashboard';
 import SettingsView from './components/SettingsView';
 import { ViewState, FilterState, Toast } from './types';
-import { XCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { XCircle, CheckCircle2, Info, X, Loader2 } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
 import Auth from './components/Auth';
+
+// Carga diferida de ImportDashboard (incluye la librería SheetJS/xlsx)
+const ImportDashboard = lazy(() => import('./components/ImportDashboard'));
 
 const App: React.FC = () => {
   const { user } = useAuth();
@@ -79,7 +81,18 @@ const App: React.FC = () => {
       case 'dictionary':
         return <DictionaryManager onNotify={addToast} />;
       case 'import':
-        return <ImportDashboard onNotify={addToast} />;
+        return (
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center p-16 text-zinc-400 gap-2 text-xs">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Cargando importador…
+              </div>
+            }
+          >
+            <ImportDashboard onNotify={addToast} />
+          </Suspense>
+        );
       case 'settings':
         return <SettingsView onNotify={addToast} />;
       default:

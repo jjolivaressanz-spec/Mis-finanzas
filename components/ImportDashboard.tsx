@@ -26,14 +26,11 @@ import {
   Cuenta,
   actualizarAliasCuenta,
   asignarMovimientosSinCuenta,
-  contarMovimientosCuenta,
-  contarMovimientosSinCuenta,
   crearCuenta,
   eliminarCuenta,
-  listarCuentas,
-  mensajeEsquemaCuentas,
   ultimaFechaCuenta,
 } from '../services/cuentas';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 
 interface ParsedMovement {
   fecha: string;
@@ -60,17 +57,21 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState<'all' | 'income' | 'expense'>('all');
 
+  const {
+    cuentas,
+    resumenCuentas,
+    refreshAll,
+    getUltimaActualizacion,
+  } = useFinanceData();
+
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [sortField, setSortField] = useState<keyof ParsedMovement>('fecha');
   const [sortAscending, setSortAscending] = useState(false);
-  const [lastUpdateLimit, setLastUpdateLimit] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  const [cuentas, setCuentas] = useState<Cuenta[]>([]);
   const [cuentaId, setCuentaId] = useState('');
   const [cuentaDelFichero, setCuentaDelFichero] = useState<string | null>(null);
-  const [huerfanosCount, setHuerfanosCount] = useState(0);
   const [cuentaHuerfanos, setCuentaHuerfanos] = useState('');
   const [asignandoHuerfanos, setAsignandoHuerfanos] = useState(false);
 
@@ -94,36 +95,15 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const recargarCuentas = async () => {
-    const [lista, huerfanos] = await Promise.all([
-      listarCuentas(),
-      contarMovimientosSinCuenta().catch(() => 0),
-    ]);
-    setCuentas(lista);
-    setHuerfanosCount(huerfanos);
+  const huerfanosCount = resumenCuentas.sinAsignar.numMovimientos;
+  const lastUpdateLimit = cuentaId ? getUltimaActualizacion(cuentaId) : null;
+
+  React.useEffect(() => {
     setCuentaHuerfanos((prev) =>
-      lista.some((c) => c.id === prev) ? prev : lista[0]?.id || ''
+      cuentas.some((c) => c.id === prev) ? prev : cuentas[0]?.id || ''
     );
-    setCuentaId((prev) => (lista.some((c) => c.id === prev) ? prev : ''));
-    return lista;
-  };
-
-  React.useEffect(() => {
-    recargarCuentas().catch((err) => {
-      onNotify(mensajeEsquemaCuentas(err) || 'No se pudieron cargar las cuentas', 'error');
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  React.useEffect(() => {
-    if (!cuentaId) {
-      setLastUpdateLimit(null);
-      return;
-    }
-    ultimaFechaCuenta(cuentaId)
-      .then(setLastUpdateLimit)
-      .catch((err) => console.error(err));
-  }, [cuentaId]);
+    setCuentaId((prev) => (cuentas.some((c) => c.id === prev) ? prev : ''));
+  }, [cuentas]);
 
   const parseExcelDate = (val: any): string => {
     if (val === undefined || val === null || val === '') return '';
@@ -400,7 +380,6 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
     setCreandoCuenta(true);
     try {
       const cuenta = await crearCuenta(aliasNueva, ibanNueva);
-      setCuentas((prev) => [...prev, cuenta]);
       setCuentaId(cuenta.id);
       setCuentaHuerfanos((prev) => prev || cuenta.id);
       setAliasNueva('');
@@ -409,6 +388,7 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
       setBannerError(null);
       setMostrarFormCuenta(false);
       onNotify(`Cuenta "${cuenta.alias}" añadida.`, 'success');
+      await refreshAll();
     } catch (err: any) {
       onNotify(err.message || 'No se pudo crear la cuenta', 'error');
     } finally {
@@ -421,10 +401,10 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
     if (!editandoCuenta) return;
     setGuardandoEdicion(true);
     try {
-      const actualizada = await actualizarAliasCuenta(editandoCuenta.id, aliasEditado);
-      setCuentas((prev) => prev.map((c) => (c.id === actualizada.id ? actualizada : c)));
+      await actualizarAliasCuenta(editandoCuenta.id, aliasEditado);
       setEditandoCuenta(null);
       onNotify('Nombre de cuenta actualizado.', 'success');
+      await refreshAll();
     } catch (err: any) {
       onNotify(err.message || 'No se pudo actualizar la cuenta', 'error');
     } finally {
@@ -432,13 +412,9 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
     }
   };
 
-  const abrirConfirmarEliminar = async (cuenta: Cuenta) => {
-    try {
-      const numMovs = await contarMovimientosCuenta(cuenta.id);
-      setEliminandoCuenta({ cuenta, numMovs });
-    } catch (err: any) {
-      onNotify(err.message || 'Error consultando movimientos de la cuenta', 'error');
-    }
+  const abrirConfirmarEliminar = (cuenta: Cuenta) => {
+    const info = resumenCuentas.cuentas.find((c) => c.id === cuenta.id);
+    setEliminandoCuenta({ cuenta, numMovs: info?.numMovimientos ?? 0 });
   };
 
   const confirmarEliminarCuenta = async (borrarMovs: boolean) => {
@@ -449,7 +425,7 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
       if (cuentaId === eliminandoCuenta.cuenta.id) setCuentaId('');
       setEliminandoCuenta(null);
       onNotify('Cuenta eliminada correctamente.', 'success');
-      await recargarCuentas();
+      await refreshAll();
     } catch (err: any) {
       onNotify(err.message || 'No se pudo eliminar la cuenta', 'error');
     } finally {
@@ -463,7 +439,7 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
     try {
       const n = await asignarMovimientosSinCuenta(cuentaHuerfanos);
       onNotify(`${n} apunte${n === 1 ? '' : 's'} asignado${n === 1 ? '' : 's'} correctamente.`, 'success');
-      await recargarCuentas();
+      await refreshAll();
     } catch (err: any) {
       onNotify(err.message || 'No se pudieron asignar los apuntes', 'error');
     } finally {
@@ -509,7 +485,6 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
 
       onNotify(`Se han importado ${fileData.length} apuntes correctamente.`, 'success');
 
-      const cuentaGuardada = cuentaDelFichero;
       setFileData([]);
       setFileName('');
       setCuentaDelFichero(null);
@@ -517,10 +492,7 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
       setFilterType('all');
       if (fileInputRef.current) fileInputRef.current.value = '';
 
-      if (cuentaGuardada) {
-        const limite = await ultimaFechaCuenta(cuentaGuardada);
-        setLastUpdateLimit(limite);
-      }
+      await refreshAll();
     } catch (err: any) {
       console.error('Error inserting to DB:', err);
       onNotify(err.message || err.details || 'Error al insertar en la base de datos.', 'error');
