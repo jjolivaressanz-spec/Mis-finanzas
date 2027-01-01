@@ -121,7 +121,7 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
         {/* Icono grande centrado como en ContabilidadMac */}
         <div className="px-7 py-5 border-b border-zinc-300/60 dark:border-zinc-800 flex flex-col items-center justify-center bg-[#e7e9ed]/60 dark:bg-zinc-900">
           <img
-            src="/logo.png?v=2"
+            src="/app-icon.png"
             alt="FinanzasPro"
             className="w-32 h-32 object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.22)] select-none"
           />
@@ -166,7 +166,7 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
       <div className="flex-1 flex flex-col h-full overflow-hidden relative">
         <header className="md:hidden flex items-center justify-between px-4 py-3 bg-[#eceef1] dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 z-40">
           <div className="flex items-center gap-2.5">
-            <img src="/logo.png?v=2" alt="FinanzasPro" className="w-9 h-9 object-contain" />
+            <img src="/app-icon.png" alt="FinanzasPro" className="w-9 h-9 object-contain" />
             <span className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
               FinanzasPro
             </span>
@@ -204,7 +204,7 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
             >
               <div className="px-5 py-4 border-b border-zinc-300/60 dark:border-zinc-800 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <img src="/logo.png?v=2" alt="FinanzasPro" className="w-10 h-10 object-contain" />
+                  <img src="/app-icon.png" alt="FinanzasPro" className="w-10 h-10 object-contain" />
                   <span className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
                     FinanzasPro
                   </span>

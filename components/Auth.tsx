@@ -52,7 +52,7 @@ const Auth: React.FC = () => {
       <div className="sm:mx-auto sm:w-full sm:max-w-sm">
         <div className="flex justify-center mb-5">
           <img
-            src="/logo.png?v=2"
+            src="/app-icon.png"
             alt="FinanzasPro"
             className="w-12 h-12 object-contain rounded-2xl ring-1 ring-zinc-200 dark:ring-zinc-800 bg-white dark:bg-zinc-900 p-1 shadow-xs"
           />
