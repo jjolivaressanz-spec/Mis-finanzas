@@ -1,86 +1,87 @@
-
 import React, { useState } from 'react';
 import Layout from './components/Layout';
 import Dashboard from './components/Dashboard';
 import Training from './components/Training';
 import AnnualAnalysis from './components/AnnualAnalysis';
+import EvolutionStudies from './components/EvolutionStudies';
 import DictionaryManager from './components/DictionaryManager';
 import Accounts from './components/Accounts';
 import ImportDashboard from './components/ImportDashboard';
+import SettingsView from './components/SettingsView';
 import { ViewState, FilterState, Toast } from './types';
-import { XCircle, CheckCircle, Info } from 'lucide-react';
+import { XCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
 import Auth from './components/Auth';
 
 const App: React.FC = () => {
   const { user } = useAuth();
-  
-  // Navigation State
+
   const [currentView, setCurrentView] = useState<ViewState>('dashboard');
-  
-  // Global Filter State (Persisted during session)
+
   const [dashboardFilter, setDashboardFilter] = useState<FilterState>({
     year: new Date().getFullYear(),
-    month: new Date().getMonth() + 1
+    month: new Date().getMonth() + 1,
   });
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
 
-  // Notifications State
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const addToast = (message: string, type: Toast['type']) => {
     const id = Math.random().toString(36).substring(7);
-    setToasts(prev => [...prev, { id, message, type }]);
-    
-    // Auto remove
+    setToasts((prev) => [...prev, { id, message, type }]);
+
     setTimeout(() => {
       removeToast(id);
-    }, 4000);
+    }, 4500);
   };
 
   const removeToast = (id: string) => {
-    setToasts(prev => prev.filter(t => t.id !== id));
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
   const renderView = () => {
     switch (currentView) {
       case 'dashboard':
         return (
-          <Dashboard 
-            filter={dashboardFilter} 
+          <Dashboard
+            filter={dashboardFilter}
             setFilter={setDashboardFilter}
+            selectedAccountId={selectedAccountId}
+            onAccountChange={setSelectedAccountId}
             onError={(msg) => addToast(msg, 'error')}
           />
         );
       case 'accounts':
         return (
-          <Accounts 
+          <Accounts
             onError={(msg) => addToast(msg, 'error')}
+            onNotify={addToast}
           />
         );
       case 'analysis':
         return (
-          <AnnualAnalysis 
+          <AnnualAnalysis
+            selectedAccountId={selectedAccountId}
+            onAccountChange={setSelectedAccountId}
+            onError={(msg) => addToast(msg, 'error')}
+          />
+        );
+      case 'evolution':
+        return (
+          <EvolutionStudies
+            selectedAccountId={selectedAccountId}
+            onAccountChange={setSelectedAccountId}
             onError={(msg) => addToast(msg, 'error')}
           />
         );
       case 'training':
-        return (
-          <Training 
-            onNotify={addToast}
-          />
-        );
+        return <Training onNotify={addToast} />;
       case 'dictionary':
-        return (
-          <DictionaryManager 
-            onNotify={(msg, type) => addToast(msg, type as Toast['type'])}
-          />
-        );
+        return <DictionaryManager onNotify={addToast} />;
       case 'import':
-        return (
-          <ImportDashboard 
-            onNotify={(msg, type) => addToast(msg, type as Toast['type'])}
-          />
-        );
+        return <ImportDashboard onNotify={addToast} />;
+      case 'settings':
+        return <SettingsView onNotify={addToast} />;
       default:
         return null;
     }
@@ -96,25 +97,28 @@ const App: React.FC = () => {
         {renderView()}
       </Layout>
 
-      {/* Toast Container */}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
-        {toasts.map(toast => (
-          <div 
+      {/* Minimal Floating Toasts */}
+      <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2">
+        {toasts.map((toast) => (
+          <div
             key={toast.id}
-            className={`
-              flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg text-white min-w-[300px] animate-slide-in
-              ${toast.type === 'error' ? 'bg-red-500' : toast.type === 'success' ? 'bg-emerald-600' : 'bg-blue-600'}
-            `}
+            className="flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 min-w-[300px] max-w-md"
           >
-            {toast.type === 'error' && <XCircle className="w-5 h-5" />}
-            {toast.type === 'success' && <CheckCircle className="w-5 h-5" />}
-            {toast.type === 'info' && <Info className="w-5 h-5" />}
-            <span className="text-sm font-medium">{toast.message}</span>
-            <button 
-              onClick={() => removeToast(toast.id)} 
-              className="ml-auto opacity-80 hover:opacity-100"
+            {toast.type === 'error' && (
+              <XCircle className="w-4 h-4 text-rose-500 shrink-0" />
+            )}
+            {toast.type === 'success' && (
+              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+            )}
+            {toast.type === 'info' && (
+              <Info className="w-4 h-4 text-blue-500 shrink-0" />
+            )}
+            <span className="text-xs font-medium leading-snug">{toast.message}</span>
+            <button
+              onClick={() => removeToast(toast.id)}
+              className="ml-auto text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 shrink-0"
             >
-              <XCircle className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         ))}

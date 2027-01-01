@@ -1,82 +1,129 @@
-
 import React, { useState, useEffect } from 'react';
-import { supabase, formatCurrency } from '../services/supabase';
-import { EvolucionSaldo } from '../types';
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip as RechartsTooltip } from 'recharts';
-import { Wallet, TrendingUp, PiggyBank, Edit2, Check, X } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import { getSettings, updateSavingsAmount } from '../services/settings';
+import { formatCurrency } from '../services/supabase';
+import {
+  ComposedChart,
+  Area,
+  Line,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+} from 'recharts';
+import {
+  TrendingUp,
+  Plus,
+  Trash2,
+  Link2,
+  Pencil,
+  X,
+  AlertTriangle,
+  BarChart3,
+} from 'lucide-react';
+import { formatearIBAN } from '../services/iban';
+import {
+  ResumenCuentas,
+  SaldoCuenta,
+  actualizarAliasCuenta,
+  asignarMovimientosSinCuenta,
+  cargarResumenCuentas,
+  crearCuenta,
+  eliminarCuenta,
+  mensajeEsquemaCuentas,
+} from '../services/cuentas';
 
 interface AccountsProps {
   onError: (msg: string) => void;
+  onNotify?: (msg: string, type: 'success' | 'error' | 'info') => void;
 }
 
-const CustomTooltip = ({ active, payload, label }: any) => {
-  if (active && payload && payload.length) {
-    return (
-      <div className="bg-slate-900 border border-slate-700 p-3 rounded-lg shadow-xl ring-1 ring-white/10 backdrop-blur-md">
-        <p className="text-[10px] uppercase tracking-wider text-slate-400 mb-1 font-semibold">
-          {new Date(label).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })}
-        </p>
-        <p className="text-sm font-bold text-blue-400">
-          {formatCurrency(payload[0].value)}
-        </p>
+const MultiLineTooltip = ({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: { name: string; value: number; color: string }[];
+  label?: string;
+}) => {
+  if (!active || !payload || !payload.length || !label) return null;
+
+  const isYear = /^\d{4}$/.test(String(label));
+  const title = isYear
+    ? `Cierre ${label}`
+    : new Date(label).toLocaleDateString('es-ES', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+
+  return (
+    <div className="bg-zinc-900 border border-zinc-800 px-3.5 py-2.5 rounded-xl shadow-xl min-w-[180px]">
+      <p className="text-[11px] text-zinc-400 mb-2 font-medium">{title}</p>
+      <div className="space-y-1">
+        {payload.map((entry, idx) => (
+          <div key={idx} className="flex items-center justify-between gap-4 text-xs">
+            <span className="flex items-center gap-1.5 text-zinc-300">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: entry.color }}
+              />
+              {entry.name}
+            </span>
+            <span className="font-semibold text-white tabular-nums">
+              {formatCurrency(entry.value)}
+            </span>
+          </div>
+        ))}
       </div>
-    );
-  }
-  return null;
+    </div>
+  );
 };
 
-const Accounts: React.FC<AccountsProps> = ({ onError }) => {
-  const { user } = useAuth();
+const vacio: ResumenCuentas = {
+  cuentas: [],
+  sinAsignar: { saldo: 0, ultimaFecha: null, numMovimientos: 0 },
+  patrimonio: 0,
+  evolucion: [],
+  evolucionMulti: [],
+  patrimonioAnual: [],
+};
+
+const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
   const [loading, setLoading] = useState(true);
-  const [evolucion, setEvolucion] = useState<EvolucionSaldo[]>([]);
-  const [currentBalance, setCurrentBalance] = useState(0);
-  const [lastUpdate, setLastUpdate] = useState<string | null>(null);
-  const [savingsAmount, setSavingsAmount] = useState(100000);
-  const [isEditingSavings, setIsEditingSavings] = useState(false);
-  const [tempSavingsAmount, setTempSavingsAmount] = useState('100000');
+  const [resumen, setResumen] = useState<ResumenCuentas>(vacio);
+  const [mostrarFormNueva, setMostrarFormNueva] = useState(false);
+  const [alias, setAlias] = useState('');
+  const [iban, setIban] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const [asignando, setAsignando] = useState(false);
+  const [cuentaAsignar, setCuentaAsignar] = useState('');
+
+  const [editandoCuenta, setEditandoCuenta] = useState<SaldoCuenta | null>(null);
+  const [aliasEditado, setAliasEditado] = useState('');
+  const [guardandoEdicion, setGuardandoEdicion] = useState(false);
+
+  const [eliminandoCuenta, setEliminandoCuenta] = useState<SaldoCuenta | null>(null);
+  const [procesandoBorrado, setProcesandoBorrado] = useState(false);
+
+  const notify = (msg: string, type: 'success' | 'error' | 'info') => {
+    if (onNotify) onNotify(msg, type);
+    else if (type === 'error') onError(msg);
+  };
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      // 1. Fetch Evolution Data from the new 24m view
-      const { data: evoData, error: evoError } = await supabase
-        .from('vista_evolucion_saldo_24m')
-        .select('fecha, saldo')
-        .order('fecha', { ascending: true });
-
-      if (evoError) throw evoError;
-      
-      const data: EvolucionSaldo[] = (evoData || []).map(item => ({
-        fecha: item.fecha,
-        saldo: Number(item.saldo)
-      }));
-
-      setEvolucion(data);
-
-      // 2. Fetch Current Balance
-      const { data: balanceData, error: balanceError } = await supabase
-        .from('vista_saldo_actual')
-        .select('saldo, ultima_actualizacion')
-        .maybeSingle();
-
-      if (balanceError) throw balanceError;
-
-      if (balanceData) {
-        setCurrentBalance(balanceData.saldo);
-        setLastUpdate(balanceData.ultima_actualizacion);
-      }
-
-      // 3. Fetch User Settings
-      if (user) {
-        const settings = await getSettings(user.id);
-        setSavingsAmount(settings.savings_amount);
-        setTempSavingsAmount(settings.savings_amount.toString());
-      }
+      const data = await cargarResumenCuentas();
+      setResumen(data);
+      setCuentaAsignar((prev) =>
+        data.cuentas.some((c) => c.id === prev) ? prev : data.cuentas[0]?.id || ''
+      );
     } catch (err: any) {
-      console.error("--> Accounts Error:", err);
-      onError(err.message || 'Error cargando datos de cuentas');
+      console.error(err);
+      onError(mensajeEsquemaCuentas(err) || err.message || 'Error cargando cuentas');
     } finally {
       setLoading(false);
     }
@@ -87,209 +134,562 @@ const Accounts: React.FC<AccountsProps> = ({ onError }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleSaveSavings = async () => {
+  const handleCrear = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGuardando(true);
     try {
-      if (!user) return;
-      const numValue = Number(tempSavingsAmount);
-      if (isNaN(numValue)) {
-        onError('Valor inválido para ahorro');
-        return;
-      }
-      await updateSavingsAmount(user.id, numValue);
-      setSavingsAmount(numValue);
-      setIsEditingSavings(false);
+      const creada = await crearCuenta(alias, iban);
+      setAlias('');
+      setIban('');
+      setMostrarFormNueva(false);
+      notify(`Cuenta "${creada.alias}" añadida correctamente.`, 'success');
+      await fetchData();
     } catch (err: any) {
-      onError('Error guardando cartera de ahorro');
+      onError(err.message || 'No se pudo crear la cuenta');
+    } finally {
+      setGuardando(false);
     }
   };
 
-  const totalAssets = currentBalance + savingsAmount;
+  const handleGuardarAlias = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editandoCuenta) return;
+    setGuardandoEdicion(true);
+    try {
+      await actualizarAliasCuenta(editandoCuenta.id, aliasEditado);
+      notify('Nombre de la cuenta actualizado.', 'success');
+      setEditandoCuenta(null);
+      await fetchData();
+    } catch (err: any) {
+      onError(err.message || 'No se pudo actualizar el nombre de la cuenta');
+    } finally {
+      setGuardandoEdicion(false);
+    }
+  };
 
-  // Formatting for Y Axis: "28,5k"
+  const handleConfirmarEliminar = async (borrarMovimientos: boolean) => {
+    if (!eliminandoCuenta) return;
+    setProcesandoBorrado(true);
+    try {
+      await eliminarCuenta(eliminandoCuenta.id, borrarMovimientos);
+      notify(
+        borrarMovimientos
+          ? `Cuenta "${eliminandoCuenta.alias}" y sus movimientos eliminados.`
+          : `Cuenta "${eliminandoCuenta.alias}" eliminada (movimientos conservados sin cuenta).`,
+        'success'
+      );
+      setEliminandoCuenta(null);
+      await fetchData();
+    } catch (err: any) {
+      onError(err.message || 'No se pudo eliminar la cuenta');
+    } finally {
+      setProcesandoBorrado(false);
+    }
+  };
+
+  const handleAsignar = async () => {
+    if (!cuentaAsignar) return;
+    setAsignando(true);
+    try {
+      const n = await asignarMovimientosSinCuenta(cuentaAsignar);
+      if (n === 0) {
+        notify('No había movimientos sin cuenta.', 'info');
+      } else {
+        notify(`${n} movimiento${n === 1 ? '' : 's'} asignado${n === 1 ? '' : 's'} correctamente.`, 'success');
+      }
+      await fetchData();
+    } catch (err: any) {
+      onError(err.message || 'No se pudieron asignar los movimientos');
+    } finally {
+      setAsignando(false);
+    }
+  };
+
   const formatYAxis = (val: number) => {
     if (val === 0) return '0';
     return `${(val / 1000).toLocaleString('es-ES', { maximumFractionDigits: 1 })}k`;
   };
 
-  // Formatting for X Axis: "Feb 24"
   const formatXAxis = (dateStr: string) => {
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' });
-    } catch (e) {
-      return dateStr;
-    }
+    const d = new Date(dateStr);
+    return d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' });
   };
 
   return (
-    <div className="space-y-6 fade-in">
-      {/* Premium Emerald Banner */}
-      <div className="bg-emerald-600 rounded-2xl p-8 text-white shadow-xl relative overflow-hidden">
-        <div className="relative z-10">
-          <h2 className="text-3xl font-bold flex items-center gap-3">
-            <Wallet className="w-8 h-8" />
+    <div className="space-y-6">
+      {/* Cabecera limpia Mercury / macOS */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2 border-b border-zinc-200/80 dark:border-zinc-800/80">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
             Estado de Cuentas
-          </h2>
-          <p className="mt-2 text-emerald-100 max-w-xl">
-            Visión global de tu patrimonio consolidado y evolución de tesorería histórica de los últimos 24 meses.
+          </h1>
+          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+            Patrimonio consolidado y evolución histórica de tesorería de los últimos 24 meses.
           </p>
         </div>
-        <div className="absolute right-0 top-0 opacity-10 pointer-events-none transform translate-x-12 -translate-y-12">
-          <Wallet className="w-72 h-72" />
-        </div>
+        <button
+          type="button"
+          onClick={() => setMostrarFormNueva((v) => !v)}
+          className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[13px] font-medium transition-colors shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+          Añadir cuenta
+        </button>
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Checking Account */}
-        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 p-6 rounded-xl shadow-lg border border-blue-500/30 flex flex-col justify-between relative overflow-hidden group transition-all hover:shadow-xl hover:-translate-y-1">
-          <div className="absolute top-0 right-0 p-4 opacity-20 text-white transition-transform group-hover:scale-110 duration-300">
-            <Wallet className="w-24 h-24 -mr-4 -mt-4" />
+      {/* Formulario colapsable Nueva cuenta */}
+      {mostrarFormNueva && (
+        <form
+          onSubmit={handleCrear}
+          className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Nueva cuenta</h3>
+            <button
+              type="button"
+              onClick={() => setMostrarFormNueva(false)}
+              className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <div className="relative z-10">
-            <p className="text-xs font-bold text-blue-200 uppercase tracking-widest">Cuenta Corriente</p>
-            <h3 className="text-3xl font-bold text-white mt-2">
-              {loading ? <div className="h-8 bg-white/20 rounded w-32 animate-pulse"></div> : formatCurrency(currentBalance)}
-            </h3>
-            <p className="text-[11px] text-blue-200 mt-1 flex items-center gap-1">
-               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-               {lastUpdate 
-                 ? `Sincronizado: ${new Date(lastUpdate).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })}` 
-                 : 'Sincronizando...'}
-            </p>
-          </div>
-        </div>
-
-        {/* Savings Account */}
-        <div className="bg-gradient-to-br from-orange-500 to-amber-600 p-6 rounded-xl shadow-lg border border-orange-400/30 flex flex-col justify-between relative overflow-hidden group transition-all hover:shadow-xl hover:-translate-y-1">
-          <div className="absolute top-0 right-0 p-4 opacity-20 text-white transition-transform group-hover:scale-110 duration-300">
-            <PiggyBank className="w-24 h-24 -mr-4 -mt-4" />
-          </div>
-          <div className="relative z-10">
-            <p className="text-xs font-bold text-orange-100 uppercase tracking-widest">Cartera Ahorro</p>
-            {isEditingSavings ? (
-              <div className="flex items-center gap-2 mt-2">
-                <input 
-                  type="number"
-                  value={tempSavingsAmount}
-                  onChange={(e) => setTempSavingsAmount(e.target.value)}
-                  className="w-32 px-2 py-1 text-lg font-bold border border-white/30 rounded bg-white/20 text-white placeholder-white/50 outline-none focus:ring-2 focus:ring-white"
-                  autoFocus
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleSaveSavings();
-                    if (e.key === 'Escape') {
-                       setIsEditingSavings(false);
-                       setTempSavingsAmount(savingsAmount.toString());
-                    }
-                  }}
-                />
-                <button onClick={handleSaveSavings} className="p-1.5 text-white hover:bg-white/20 rounded">
-                  <Check className="w-5 h-5" />
-                </button>
-                <button onClick={() => { setIsEditingSavings(false); setTempSavingsAmount(savingsAmount.toString()); }} className="p-1.5 text-white hover:bg-white/20 rounded">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 mt-2">
-                <h3 className="text-3xl font-bold text-white">
-                  {loading ? <div className="h-8 bg-white/20 rounded w-32 animate-pulse"></div> : formatCurrency(savingsAmount)}
-                </h3>
-                <button 
-                  onClick={() => setIsEditingSavings(true)}
-                  className="p-1.5 text-orange-100 hover:text-white hover:bg-white/20 rounded-full opacity-0 group-hover:opacity-100 transition-all"
-                  title="Editar saldo de ahorro"
-                >
-                  <Edit2 className="w-5 h-5" />
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Total Assets */}
-        <div className="bg-slate-900 dark:bg-blue-600 p-6 rounded-xl shadow-lg text-white flex flex-col justify-between relative overflow-hidden group transition-all hover:shadow-xl hover:-translate-y-1">
-          <div className="absolute top-0 right-0 p-4 opacity-20 text-white transition-transform group-hover:scale-110 duration-300">
-            <TrendingUp className="w-24 h-24 -mr-4 -mt-4 text-white" />
-          </div>
-          <div className="relative z-10">
-            <p className="text-xs font-bold text-slate-400 dark:text-blue-100 uppercase tracking-widest">Patrimonio Neto</p>
-            <h3 className="text-3xl font-bold text-white mt-2">
-              {loading ? <div className="h-8 bg-slate-700 dark:bg-blue-400 rounded w-32 animate-pulse"></div> : formatCurrency(totalAssets)}
-            </h3>
-          </div>
-        </div>
-      </div>
-
-      {/* Evolution Chart */}
-      <div className="bg-white dark:bg-slate-800 p-6 rounded-xl shadow-sm border border-gray-100 dark:border-slate-700 flex flex-col">
-        <div className="flex justify-between items-center mb-8">
-           <h3 className="text-lg font-bold text-gray-800 dark:text-white">Evolución Histórica</h3>
-           <div className="flex items-center gap-4 text-xs font-semibold text-gray-400">
-              <div className="flex items-center gap-1.5">
-                <div className="w-3 h-3 bg-blue-500 rounded-sm"></div>
-                <span>Saldo Real</span>
-              </div>
-           </div>
-        </div>
-        
-        {loading ? (
-             <div className="h-[400px] w-full p-2">
-                <div className="w-full h-full bg-slate-100 dark:bg-slate-800/50 rounded-xl animate-pulse"></div>
-             </div>
-        ) : evolucion.length === 0 ? (
-            <div className="h-[400px] flex flex-col items-center justify-center text-gray-400 bg-gray-50/50 dark:bg-slate-900/20 rounded-xl border-2 border-dashed border-gray-200 dark:border-slate-700">
-              <TrendingUp className="w-12 h-12 mb-2 opacity-20" />
-              <p className="text-sm font-medium">Sin datos históricos disponibles</p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">Nombre / Alias</span>
+              <input
+                value={alias}
+                onChange={(e) => setAlias(e.target.value)}
+                placeholder="Ej: Cuenta nómina"
+                className="mt-1 w-full h-9 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:focus:ring-zinc-100/10"
+                required
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">IBAN</span>
+              <input
+                value={iban}
+                onChange={(e) => setIban(e.target.value)}
+                placeholder="ES00 0000 0000 0000 0000 0000"
+                className="mt-1 w-full h-9 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 text-sm font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:focus:ring-zinc-100/10"
+                required
+              />
+            </label>
+            <div className="flex items-end">
+              <button
+                type="submit"
+                disabled={guardando}
+                className="w-full md:w-auto h-9 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-sm font-medium disabled:opacity-50 transition-colors"
+              >
+                {guardando ? 'Guardando…' : 'Guardar cuenta'}
+              </button>
             </div>
-        ) : (
-          <div className="h-[420px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={evolucion} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="colorSaldo" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.15}/>
-                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.01}/>
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="#e2e8f0" opacity={0.2} />
-                <XAxis 
-                  dataKey="fecha" 
-                  tickFormatter={formatXAxis}
-                  minTickGap={80}
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: '#94a3b8', fontSize: 10, fontWeight: 500 }}
-                  dy={10}
-                />
-                <YAxis 
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={formatYAxis}
-                  tick={{ fill: '#94a3b8', fontSize: 10, fontWeight: 500 }}
-                  domain={['dataMin - 1000', 'auto']} 
-                  dx={-10}
-                />
-                <RechartsTooltip content={<CustomTooltip />} cursor={{ stroke: '#3b82f6', strokeWidth: 1, strokeDasharray: '4 4' }} />
-                <Area 
-                  type="monotone" 
-                  dataKey="saldo" 
-                  stroke="#3b82f6" 
-                  strokeWidth={3}
-                  fillOpacity={1} 
-                  fill="url(#colorSaldo)" 
-                  isAnimationActive={true}
-                  animationDuration={1500}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
           </div>
-        )}
-        <div className="mt-4 pt-4 border-t border-gray-50 dark:border-slate-700/50 flex justify-between items-center text-[10px] text-gray-400 dark:text-gray-500 font-bold uppercase tracking-widest">
-           <span>Data Source: vista_evolucion_saldo_24m</span>
-           <span>Sincronización Automática</span>
+        </form>
+      )}
+
+      {/* Aviso de movimientos huérfanos */}
+      {resumen.sinAsignar.numMovimientos > 0 && (
+        <div className="bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-900/50 rounded-xl px-4 py-3.5 flex flex-col md:flex-row md:items-center gap-3">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+          <p className="text-xs sm:text-sm text-amber-900 dark:text-amber-200 flex-1">
+            <strong>
+              {resumen.sinAsignar.numMovimientos} movimiento{resumen.sinAsignar.numMovimientos === 1 ? '' : 's'} sin cuenta asignada
+            </strong>
+            {resumen.cuentas.length > 0
+              ? ' — no se incluyen en el patrimonio consolidado hasta asignarlos.'
+              : ' — añade tu primera cuenta para asignarlos.'}
+          </p>
+          {resumen.cuentas.length > 0 && (
+            <div className="flex items-center gap-2 shrink-0">
+              <select
+                value={cuentaAsignar}
+                onChange={(e) => setCuentaAsignar(e.target.value)}
+                className="h-8 rounded-lg border border-amber-300/80 bg-white dark:bg-zinc-900 dark:border-amber-800 px-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-100"
+              >
+                {resumen.cuentas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.alias}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleAsignar}
+                disabled={asignando || !cuentaAsignar}
+                className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-medium inline-flex items-center gap-1.5"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                {asignando ? 'Asignando…' : 'Asignar'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tarjetas de Cuentas + Patrimonio Neto */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {/* Patrimonio Neto primero — card protagonista oscura sobria */}
+        <div className="bg-zinc-900 dark:bg-zinc-900 p-5 rounded-xl border border-zinc-800 text-white flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-400">Patrimonio Neto</span>
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300">
+              {resumen.cuentas.length === 0
+                ? 'Sin cuentas'
+                : `${resumen.cuentas.length} cuenta${resumen.cuentas.length === 1 ? '' : 's'}`}
+            </span>
+          </div>
+          <div className="mt-4">
+            <p className="text-3xl font-semibold tracking-tight tabular-nums">
+              {loading ? (
+                <span className="inline-block h-8 w-36 bg-zinc-800 rounded animate-pulse" />
+              ) : (
+                formatCurrency(resumen.patrimonio)
+              )}
+            </p>
+            <p className="text-xs text-zinc-400 mt-1.5">Suma consolidada de saldos bancarios</p>
+          </div>
+        </div>
+
+        {/* Una tarjeta blanca limpia por cuenta con indicador de color discreto */}
+        {resumen.cuentas.map((cuenta) => (
+          <div
+            key={cuenta.id}
+            className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex flex-col justify-between group"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: cuenta.color.hex }}
+                />
+                <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-200 truncate">
+                  {cuenta.alias}
+                </span>
+              </div>
+              <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditandoCuenta(cuenta);
+                    setAliasEditado(cuenta.alias);
+                  }}
+                  className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                  title="Cambiar nombre"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEliminandoCuenta(cuenta)}
+                  className="p-1.5 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                  title="Eliminar cuenta"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <p className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 tabular-nums">
+                {loading ? (
+                  <span className="inline-block h-7 w-32 bg-zinc-100 dark:bg-zinc-800 rounded animate-pulse" />
+                ) : (
+                  formatCurrency(cuenta.saldo)
+                )}
+              </p>
+              <p className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 mt-1.5 truncate">
+                {formatearIBAN(cuenta.iban)}
+              </p>
+              <p className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-0.5">
+                {cuenta.ultimaFecha
+                  ? `Sincronizado · ${new Date(cuenta.ultimaFecha).toLocaleDateString('es-ES', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    })}`
+                  : 'Sin movimientos'}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Gráficos: Evolución 24m + Patrimonio por Año */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <div className="bg-white dark:bg-zinc-900 p-6 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex flex-col">
+          <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
+            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Evolución histórica (24 meses)
+            </h3>
+            <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-0.5 bg-zinc-900 dark:bg-zinc-100 rounded-full" />
+                Total
+              </span>
+              {resumen.cuentas.map((c) => (
+                <span key={c.id} className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: c.color.hex }} />
+                  {c.alias}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="h-[300px] w-full bg-zinc-100 dark:bg-zinc-800/50 rounded-lg animate-pulse" />
+          ) : resumen.evolucionMulti.length === 0 ? (
+            <div className="h-[300px] flex flex-col items-center justify-center text-zinc-400 bg-zinc-50/70 dark:bg-zinc-950/30 rounded-lg border border-dashed border-zinc-200 dark:border-zinc-800">
+              <TrendingUp className="w-8 h-8 mb-2 opacity-30" />
+              <p className="text-xs font-medium">Sin movimientos para dibujar la evolución</p>
+            </div>
+          ) : (
+            <div className="h-[300px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  data={resumen.evolucionMulti}
+                  margin={{ top: 8, right: 8, left: -8, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="colorSaldoTotal" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#2563eb" stopOpacity={0.14} />
+                      <stop offset="95%" stopColor="#2563eb" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#a1a1aa" opacity={0.18} />
+                  <XAxis
+                    dataKey="fecha"
+                    tickFormatter={formatXAxis}
+                    minTickGap={60}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#71717a', fontSize: 11 }}
+                    dy={8}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={formatYAxis}
+                    tick={{ fill: '#71717a', fontSize: 11 }}
+                    dx={-4}
+                  />
+                  <RechartsTooltip
+                    content={<MultiLineTooltip />}
+                    cursor={{ stroke: '#71717a', strokeWidth: 1, strokeDasharray: '3 3' }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="Total"
+                    name="Total"
+                    stroke="#2563eb"
+                    strokeWidth={2.2}
+                    fillOpacity={1}
+                    fill="url(#colorSaldoTotal)"
+                    isAnimationActive={false}
+                  />
+                  {resumen.cuentas.map((c) => (
+                    <Line
+                      key={c.id}
+                      type="monotone"
+                      dataKey={c.id}
+                      name={c.alias}
+                      stroke={c.color.hex}
+                      strokeWidth={1.4}
+                      strokeOpacity={0.85}
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  ))}
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white dark:bg-zinc-900 p-6 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex flex-col">
+          <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
+            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Patrimonio por año
+            </h3>
+            <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-zinc-800 dark:bg-zinc-200" />
+                Total
+              </span>
+              {resumen.cuentas.map((c) => (
+                <span key={c.id} className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-xs" style={{ backgroundColor: c.color.hex }} />
+                  {c.alias}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="h-[300px] w-full bg-zinc-100 dark:bg-zinc-800/50 rounded-lg animate-pulse" />
+          ) : resumen.patrimonioAnual.length === 0 ? (
+            <div className="h-[300px] flex flex-col items-center justify-center text-zinc-400 bg-zinc-50/70 dark:bg-zinc-950/30 rounded-lg border border-dashed border-zinc-200 dark:border-zinc-800">
+              <BarChart3 className="w-8 h-8 mb-2 opacity-30" />
+              <p className="text-xs font-medium">Sin datos anuales disponibles</p>
+            </div>
+          ) : (
+            <div className="h-[300px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={resumen.patrimonioAnual}
+                  margin={{ top: 8, right: 8, left: -8, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#a1a1aa" opacity={0.18} />
+                  <XAxis
+                    dataKey="anyo"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#71717a', fontSize: 12, fontWeight: 500 }}
+                    dy={8}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={formatYAxis}
+                    tick={{ fill: '#71717a', fontSize: 11 }}
+                    dx={-4}
+                  />
+                  <RechartsTooltip
+                    content={<MultiLineTooltip />}
+                    cursor={{ fill: 'rgba(161,161,170,0.08)' }}
+                  />
+                  <Bar dataKey="Total" name="Total" fill="#27272a" radius={[4, 4, 0, 0]} maxBarSize={36} />
+                  {resumen.cuentas.map((c) => (
+                    <Bar
+                      key={c.id}
+                      dataKey={c.id}
+                      name={c.alias}
+                      fill={c.color.hex}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={36}
+                    />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Modal Editar Alias */}
+      {editandoCuenta && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/50 backdrop-blur-xs">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 max-w-md w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center">
+              <h3 className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
+                Cambiar nombre de la cuenta
+              </h3>
+              <button
+                onClick={() => setEditandoCuenta(null)}
+                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleGuardarAlias} className="p-6 space-y-4">
+              <div>
+                <span className="block text-[11px] uppercase tracking-wider font-medium text-zinc-400 mb-1">
+                  IBAN
+                </span>
+                <p className="text-xs font-mono text-zinc-600 dark:text-zinc-300 bg-zinc-50 dark:bg-zinc-800/60 px-3 py-2 rounded-lg border border-zinc-200/70 dark:border-zinc-800">
+                  {formatearIBAN(editandoCuenta.iban)}
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Nombre de la cuenta
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={aliasEditado}
+                  onChange={(e) => setAliasEditado(e.target.value)}
+                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+                />
+              </div>
+              <div className="pt-2 flex gap-2.5 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setEditandoCuenta(null)}
+                  className="h-9 px-4 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300 text-xs font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoEdicion || !aliasEditado.trim()}
+                  className="h-9 px-4 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 text-white rounded-lg text-xs font-medium disabled:opacity-50"
+                >
+                  {guardandoEdicion ? 'Guardando…' : 'Guardar'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Eliminar Cuenta */}
+      {eliminandoCuenta && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/50 backdrop-blur-xs">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 max-w-md w-full p-6">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-50">
+                  Eliminar cuenta
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  {eliminandoCuenta.alias} · {formatearIBAN(eliminandoCuenta.iban)}
+                </p>
+              </div>
+            </div>
+            <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-5">
+              Esta cuenta tiene{' '}
+              <strong>
+                {eliminandoCuenta.numMovimientos} movimiento{eliminandoCuenta.numMovimientos === 1 ? '' : 's'}
+              </strong>{' '}
+              asociado{eliminandoCuenta.numMovimientos === 1 ? '' : 's'}. Elige cómo deseas eliminarla:
+            </p>
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={procesandoBorrado}
+                onClick={() => handleConfirmarEliminar(true)}
+                className="w-full h-9 px-4 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-lg text-xs font-semibold transition-colors"
+              >
+                {procesandoBorrado
+                  ? 'Eliminando…'
+                  : `Eliminar cuenta y sus ${eliminandoCuenta.numMovimientos} movimientos`}
+              </button>
+              {eliminandoCuenta.numMovimientos > 0 && (
+                <button
+                  type="button"
+                  disabled={procesandoBorrado}
+                  onClick={() => handleConfirmarEliminar(false)}
+                  className="w-full h-9 px-4 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-lg text-xs font-medium transition-colors"
+                >
+                  Eliminar solo la cuenta (dejar movimientos sin asignar)
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={procesandoBorrado}
+                onClick={() => setEliminandoCuenta(null)}
+                className="w-full h-9 px-4 border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 rounded-lg text-xs font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

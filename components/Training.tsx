@@ -1,60 +1,87 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase, formatCurrency } from '../services/supabase';
+import { fetchTodosPaginado } from '../services/movimientos';
+import { coincideAlgunaRegla } from '../services/clasificacion';
 import { MovimientoRaw, DiccionarioItem } from '../types';
-import { Brain, CheckCircle, Search, Tag, Loader2, X, Plus, Calendar, Filter, DollarSign } from 'lucide-react';
+import {
+  CheckCircle2,
+  Search,
+  Tag,
+  Loader2,
+  X,
+  Plus,
+  Calendar,
+  Filter,
+  Euro,
+  RefreshCw,
+} from 'lucide-react';
 
 interface TrainingProps {
-  onNotify: (msg: string, type: 'success' | 'error') => void;
+  onNotify: (msg: string, type: 'success' | 'error' | 'info') => void;
+}
+
+function primerDiaMesAnteriorISO(): string {
+  const now = new Date();
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const y = prev.getFullYear();
+  const m = String(prev.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}-01`;
 }
 
 const Training: React.FC<TrainingProps> = ({ onNotify }) => {
   const [items, setItems] = useState<MovimientoRaw[]>([]);
-  const [dictionary, setDictionary] = useState<DiccionarioItem[]>([]); // Cache existing rules
+  const [dictionary, setDictionary] = useState<DiccionarioItem[]>([]);
   const [loading, setLoading] = useState(true);
-  
-  // Filters State
+
   const [filters, setFilters] = useState({
-    startDate: '',
+    search: '',
+    startDate: primerDiaMesAnteriorISO(),
     endDate: '',
-    minAmount: ''
+    minAmount: '',
   });
 
-  // Modal State
   const [selectedItem, setSelectedItem] = useState<MovimientoRaw | null>(null);
   const [formData, setFormData] = useState({
     patron: '',
     categoria: '',
-    concepto_reducido: ''
+    concepto_reducido: '',
+    es_generica: false,
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [processingMsg, setProcessingMsg] = useState('');
 
-  // Fetch Unclassified Items AND Existing Dictionary
   const fetchData = async () => {
     setLoading(true);
     try {
-      // 1. Fetch Pendings
-      const { data: pendingData, error: pendingError } = await supabase
-        .from('movimientos_bancarios')
-        .select('*')
-        .eq('categoria', 'Sin clasificar')
-        .order('fecha', { ascending: false });
-      
-      if (pendingError) throw pendingError;
-      setItems(pendingData || []);
+      const [dictData, candidateMovs] = await Promise.all([
+        fetchTodosPaginado<DiccionarioItem>((from, to) =>
+          supabase
+            .from('diccionario_categorias')
+            .select('id, patron, categoria, concepto_reducido, es_generica')
+            .order('concepto_reducido', { ascending: true })
+            .range(from, to)
+        ),
+        fetchTodosPaginado<MovimientoRaw>((from, to) =>
+          supabase
+            .from('movimientos_bancarios')
+            .select('id, fecha, movimiento, mas_datos, importe, categoria, concepto_reducido, anyo, mes')
+            .or('categoria.eq.Sin clasificar,importe.gt.0')
+            .order('fecha', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to)
+        ),
+      ]);
 
-      // 2. Fetch Dictionary for suggestions
-      const { data: dictData, error: dictError } = await supabase
-        .from('diccionario_categorias')
-        .select('categoria, concepto_reducido')
-        .order('concepto_reducido', { ascending: true });
+      const reglas = dictData.map((r) => ({ ...r, es_generica: Boolean(r.es_generica) }));
+      setDictionary(reglas);
 
-      if (dictError) throw dictError;
-      setDictionary(dictData as DiccionarioItem[] || []);
-
+      const pendientes = candidateMovs.filter(
+        (mov) => !coincideAlgunaRegla(mov.movimiento, reglas)
+      );
+      setItems(pendientes);
     } catch (err: any) {
-      onNotify('Error cargando datos del sistema', 'error');
+      console.error(err);
+      onNotify(err.message || 'Error cargando datos del sistema', 'error');
     } finally {
       setLoading(false);
     }
@@ -62,30 +89,34 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
 
   useEffect(() => {
     fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Filter Logic
-  const filteredItems = items.filter(item => {
-    // Date Filter
-    if (filters.startDate && new Date(item.fecha) < new Date(filters.startDate)) return false;
-    if (filters.endDate && new Date(item.fecha) > new Date(filters.endDate)) return false;
-    
-    // Amount Filter (Absolute magnitude)
-    if (filters.minAmount) {
-      const threshold = parseFloat(filters.minAmount);
-      if (!isNaN(threshold) && Math.abs(item.importe) < threshold) return false;
-    }
+  const filteredItems = useMemo(() => {
+    const q = filters.search.trim().toLowerCase();
+    const minVal = filters.minAmount ? parseFloat(filters.minAmount.replace(',', '.')) : NaN;
 
-    return true;
-  });
+    return items.filter((item) => {
+      if (q) {
+        const inMov = item.movimiento.toLowerCase().includes(q);
+        const inDatos = (item.mas_datos ?? '').toLowerCase().includes(q);
+        if (!inMov && !inDatos) return false;
+      }
+      const fechaISO = String(item.fecha).slice(0, 10);
+      if (filters.startDate && fechaISO < filters.startDate) return false;
+      if (filters.endDate && fechaISO > filters.endDate) return false;
+      if (!isNaN(minVal) && Math.abs(Number(item.importe)) < minVal) return false;
+      return true;
+    });
+  }, [items, filters]);
 
   const openModal = (item: MovimientoRaw) => {
     setSelectedItem(item);
-    // Auto-fill with the full original movement text
     setFormData({
-      patron: item.movimiento,
+      patron: item.movimiento.slice(0, 30).trim(),
       categoria: '',
-      concepto_reducido: ''
+      concepto_reducido: item.movimiento.slice(0, 25).trim(),
+      es_generica: false,
     });
   };
 
@@ -98,10 +129,21 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
   const handleClassify = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
-    
-    // Validation: No % allowed in pattern
-    if (formData.patron.includes('%')) {
-      onNotify('El patrón no debe contener el símbolo %', 'error');
+
+    const patron = formData.patron.trim();
+    const categoria = formData.categoria.trim();
+    const concepto = formData.concepto_reducido.trim() || categoria;
+
+    if (!patron) {
+      onNotify('Escribe un patrón de identificación.', 'error');
+      return;
+    }
+    if (!categoria) {
+      onNotify('Escribe o selecciona una categoría.', 'error');
+      return;
+    }
+    if (patron.includes('%')) {
+      onNotify('El patrón no debe contener el símbolo %.', 'error');
       return;
     }
 
@@ -109,32 +151,30 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
     setProcessingMsg('Guardando nueva regla...');
 
     try {
-      // Get current user to satisfy RLS
       const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (userError || !userData.user) throw new Error("No se pudo obtener el usuario autenticado.");
+      if (userError || !userData.user) {
+        throw new Error('No se pudo obtener el usuario autenticado.');
+      }
 
-      // 1. Insert Rule
-      const { error: insertError } = await supabase
-        .from('diccionario_categorias')
-        .insert([{
-          patron: formData.patron,
-          categoria: formData.categoria,
-          concepto_reducido: formData.concepto_reducido,
-          user_id: userData.user.id
-        }]);
+      const { error: insertError } = await supabase.from('diccionario_categorias').insert([
+        {
+          patron,
+          categoria,
+          concepto_reducido: concepto,
+          es_generica: formData.es_generica,
+          user_id: userData.user.id,
+        },
+      ]);
 
       if (insertError) throw insertError;
 
-      // 2. Reprocess via RPC
-      setProcessingMsg('Aplicando regla a movimientos antiguos...');
-      const { error: rpcError } = await supabase.rpc('reprocesar_clasificacion');
-      
+      setProcessingMsg('Aplicando regla al histórico...');
+      const { error: rpcError } = await supabase.rpc('reprocesar_todo_diccionario');
       if (rpcError) throw rpcError;
 
-      onNotify(`Regla creada para "${formData.concepto_reducido}". Sistema actualizado.`, 'success');
+      onNotify(`Regla creada para "${concepto}". Sistema actualizado.`, 'success');
       closeModal();
-      fetchData(); // Refresh list and dictionary
-
+      await fetchData();
     } catch (err: any) {
       console.error(err);
       onNotify(err.message || 'Error al guardar la clasificación', 'error');
@@ -142,134 +182,197 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
     }
   };
 
-  // Logic to filter suggested concepts based on selected category
-  const getSuggestedConcepts = () => {
-    if (!formData.categoria) return [];
-    
-    // Filter by category and extract unique 'concepto_reducido'
-    const concepts = dictionary
-      .filter(item => item.categoria.toLowerCase() === formData.categoria.toLowerCase())
-      .map(item => item.concepto_reducido);
-    
-    // Remove duplicates
-    return [...new Set(concepts)];
-  };
+  const uniqueCategories = useMemo(
+    () =>
+      Array.from(new Set<string>(dictionary.map((d) => d.categoria).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b, 'es')
+      ),
+    [dictionary]
+  );
 
-  // Get unique categories for suggestion list
-  const uniqueCategories = [...new Set(dictionary.map(d => d.categoria))].sort();
+  const suggestedConcepts = useMemo(() => {
+    if (!formData.categoria.trim()) return [];
+    const catLower = formData.categoria.trim().toLowerCase();
+    return Array.from(
+      new Set<string>(
+        dictionary
+          .filter((item) => item.categoria.toLowerCase() === catLower)
+          .map((item) => item.concepto_reducido)
+          .filter(Boolean)
+      )
+    ).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [dictionary, formData.categoria]);
+
+  const hasFilters = Boolean(
+    filters.search || filters.startDate || filters.endDate || filters.minAmount
+  );
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-10">
-      <div className="bg-violet-600 rounded-xl p-8 text-white shadow-lg relative overflow-hidden">
-        <div className="relative z-10">
-          <h2 className="text-3xl font-bold flex items-center gap-3">
-            <Brain className="w-8 h-8" />
-            Entrenar al Sistema
-          </h2>
-          <p className="mt-2 text-violet-100 max-w-2xl">
-            Ayuda a la IA a entender tus gastos. Define reglas para los movimientos que aparecen como "Sin clasificar" y el sistema aplicará tu lógica automáticamente al pasado y futuro.
+    <div className="space-y-6 pb-8">
+      {/* Cabecera limpia */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2 border-b border-zinc-200/80 dark:border-zinc-800/80">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+            Entrenar Clasificador
+          </h1>
+          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+            Define reglas para los movimientos que no coinciden con ninguna regla (incluye ingresos sin regla).
           </p>
         </div>
-        <div className="absolute right-0 top-0 opacity-10 transform translate-x-10 -translate-y-10">
-          <Brain className="w-64 h-64" />
-        </div>
+        <button
+          onClick={fetchData}
+          disabled={loading}
+          className="h-9 px-3.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-[13px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors shrink-0"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 text-zinc-500 ${loading ? 'animate-spin' : ''}`} />
+          Actualizar
+        </button>
       </div>
 
-      <div className="bg-white dark:bg-slate-800 rounded-xl shadow border border-gray-100 dark:border-slate-700">
-        <div className="p-6 border-b border-gray-100 dark:border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <h3 className="font-semibold text-gray-800 dark:text-white flex items-center gap-2">
-            <Loader2 className={`w-5 h-5 text-violet-500 ${loading ? 'animate-spin' : ''}`} />
-            Pendientes de revisión ({filteredItems.length} visible{filteredItems.length !== items.length ? 's' : ''})
-          </h3>
-
-          {/* Filters Toolbar */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center space-x-2 bg-gray-50 dark:bg-slate-900 px-3 py-2 rounded-lg border border-gray-200 dark:border-slate-600">
-               <Calendar className="w-4 h-4 text-gray-400" />
-               <input 
-                  type="date" 
-                  value={filters.startDate}
-                  onChange={e => setFilters({...filters, startDate: e.target.value})}
-                  className="bg-transparent border-none text-xs p-0 focus:ring-0 text-gray-600 dark:text-gray-300 w-24"
-                  placeholder="Desde"
-               />
-               <span className="text-gray-300">-</span>
-               <input 
-                  type="date" 
-                  value={filters.endDate}
-                  onChange={e => setFilters({...filters, endDate: e.target.value})}
-                  className="bg-transparent border-none text-xs p-0 focus:ring-0 text-gray-600 dark:text-gray-300 w-24"
-                  placeholder="Hasta"
-               />
+      {/* Main Card */}
+      <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden">
+        {/* Filters Toolbar */}
+        <div className="px-5 py-3.5 border-b border-zinc-200/70 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900 space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[200px] max-w-xs">
+              <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-zinc-400" />
+              <input
+                type="text"
+                placeholder="Buscar en descripción..."
+                value={filters.search}
+                onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+                className="w-full h-9 pl-8 pr-7 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg text-[13px] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+              />
+              {filters.search && (
+                <button
+                  type="button"
+                  onClick={() => setFilters({ ...filters, search: '' })}
+                  className="absolute right-2.5 top-2.5 text-zinc-400 hover:text-zinc-600"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
-            
-            <div className="flex items-center space-x-2 bg-gray-50 dark:bg-slate-900 px-3 py-2 rounded-lg border border-gray-200 dark:border-slate-600">
-              <DollarSign className="w-4 h-4 text-gray-400" />
-              <input 
-                type="number" 
-                placeholder="Min. Importe"
-                value={filters.minAmount}
-                onChange={e => setFilters({...filters, minAmount: e.target.value})}
-                className="bg-transparent border-none text-xs p-0 focus:ring-0 text-gray-600 dark:text-gray-300 w-24"
+
+            <div className="flex items-center gap-2 h-9 bg-white dark:bg-zinc-950 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800">
+              <Calendar className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <span className="text-xs text-zinc-400">Desde</span>
+              <input
+                type="date"
+                value={filters.startDate}
+                onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
+                className="bg-transparent border-none text-xs p-0 focus:ring-0 text-zinc-700 dark:text-zinc-200"
+              />
+              <span className="text-zinc-200 dark:text-zinc-700">|</span>
+              <span className="text-xs text-zinc-400">Hasta</span>
+              <input
+                type="date"
+                value={filters.endDate}
+                onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
+                className="bg-transparent border-none text-xs p-0 focus:ring-0 text-zinc-700 dark:text-zinc-200"
               />
             </div>
 
-            {(filters.startDate || filters.endDate || filters.minAmount) && (
-              <button 
-                onClick={() => setFilters({ startDate: '', endDate: '', minAmount: '' })}
-                className="text-xs text-red-500 hover:text-red-700 font-medium"
+            <div className="flex items-center gap-1.5 h-9 bg-white dark:bg-zinc-950 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800">
+              <Euro className="w-3.5 h-3.5 text-zinc-400" />
+              <input
+                type="number"
+                step="any"
+                placeholder="Importe ≥"
+                value={filters.minAmount}
+                onChange={(e) => setFilters({ ...filters, minAmount: e.target.value })}
+                className="bg-transparent border-none text-xs p-0 focus:ring-0 text-zinc-700 dark:text-zinc-200 w-20"
+              />
+            </div>
+
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={() =>
+                  setFilters({ search: '', startDate: '', endDate: '', minAmount: '' })
+                }
+                className="text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 font-medium px-2"
               >
                 Limpiar
               </button>
             )}
           </div>
+
+          <div className="flex items-center text-xs text-zinc-400 tabular-nums">
+            {loading && <Loader2 className="w-3.5 h-3.5 animate-spin mr-2" />}
+            {hasFilters
+              ? `Mostrando ${filteredItems.length} de ${items.length} pendientes`
+              : `Pendientes de revisión: ${items.length}`}
+          </div>
         </div>
 
         {items.length === 0 && !loading ? (
-          <div className="p-12 text-center">
-            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 mb-4">
-              <CheckCircle className="w-8 h-8 text-green-600 dark:text-green-400" />
+          <div className="p-14 text-center">
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-emerald-500/10 mb-3">
+              <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <h4 className="text-xl font-medium text-gray-900 dark:text-white">¡Todo clasificado!</h4>
-            <p className="text-gray-500 dark:text-gray-400 mt-1">No hay movimientos pendientes de revisión.</p>
+            <h4 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+              Todo clasificado
+            </h4>
+            <p className="text-xs text-zinc-500 mt-1">
+              No hay movimientos pendientes de revisión.
+            </p>
           </div>
         ) : filteredItems.length === 0 && !loading ? (
-          <div className="p-12 text-center">
-            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-gray-100 dark:bg-slate-700 mb-4">
-              <Filter className="w-8 h-8 text-gray-400" />
-            </div>
-            <h4 className="text-lg font-medium text-gray-900 dark:text-white">Sin resultados</h4>
-            <p className="text-gray-500 dark:text-gray-400 mt-1">Ningún movimiento coincide con los filtros aplicados.</p>
+          <div className="p-14 text-center">
+            <Filter className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto mb-3" />
+            <h4 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+              Sin resultados
+            </h4>
+            <p className="text-xs text-zinc-500 mt-1">
+              Ningún movimiento coincide con los filtros actuales. Prueba a limpiar el filtro de fecha.
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left">
-              <thead className="bg-gray-50 dark:bg-slate-700/50 text-xs uppercase text-gray-500 font-semibold">
+              <thead className="bg-zinc-50/70 dark:bg-zinc-900 border-b border-zinc-200/70 dark:border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500 font-medium">
                 <tr>
-                  <th className="px-6 py-4">Fecha</th>
-                  <th className="px-6 py-4">Descripción Original</th>
-                  <th className="px-6 py-4 text-right">Importe</th>
-                  <th className="px-6 py-4 text-center">Acción</th>
+                  <th className="px-5 py-3">Fecha</th>
+                  <th className="px-5 py-3">Descripción original</th>
+                  <th className="px-5 py-3 text-right">Importe</th>
+                  <th className="px-5 py-3 text-right w-28">Acción</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
                 {filteredItems.map((item) => (
-                  <tr key={item.id} className="hover:bg-gray-50 dark:hover:bg-slate-700/30">
-                    <td className="px-6 py-4 text-sm text-gray-500 whitespace-nowrap">
-                      {new Date(item.fecha).toLocaleDateString()}
+                  <tr
+                    key={item.id}
+                    className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/30 transition-colors"
+                  >
+                    <td className="px-5 py-3 text-xs text-zinc-500 dark:text-zinc-400 whitespace-nowrap tabular-nums">
+                      {new Date(item.fecha).toLocaleDateString('es-ES')}
                     </td>
-                    <td className="px-6 py-4 text-sm text-gray-800 dark:text-gray-200 font-mono">
-                      {item.movimiento}
+                    <td className="px-5 py-3">
+                      <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100 font-mono">
+                        {item.movimiento}
+                      </div>
+                      {item.mas_datos && (
+                        <div className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-0.5 truncate max-w-xl">
+                          {item.mas_datos}
+                        </div>
+                      )}
                     </td>
-                    <td className="px-6 py-4 text-sm text-right font-medium text-gray-900 dark:text-white">
-                      {formatCurrency(item.importe)}
+                    <td
+                      className={`px-5 py-3 text-[13px] text-right tabular-nums font-medium whitespace-nowrap ${
+                        Number(item.importe) >= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {formatCurrency(Number(item.importe))}
                     </td>
-                    <td className="px-6 py-4 text-center">
+                    <td className="px-5 py-3 text-right">
                       <button
                         onClick={() => openModal(item)}
-                        className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-violet-600 bg-violet-50 rounded-lg hover:bg-violet-100 dark:text-violet-300 dark:bg-violet-900/30 dark:hover:bg-violet-900/50 transition-colors"
+                        className="inline-flex items-center gap-1.5 h-7 px-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700 rounded-md transition-colors"
                       >
-                        <Tag className="w-3 h-3 mr-1.5" />
+                        <Tag className="w-3 h-3" />
                         Clasificar
                       </button>
                     </td>
@@ -283,115 +386,162 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
 
       {/* Classification Modal */}
       {selectedItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full overflow-hidden transform transition-all scale-100">
-            <div className="px-6 py-4 border-b border-gray-100 dark:border-slate-700 flex justify-between items-center bg-gray-50 dark:bg-slate-900/50">
-              <h3 className="font-bold text-gray-900 dark:text-white">Nueva Regla de Clasificación</h3>
-              <button onClick={closeModal} disabled={isSubmitting} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
-                <X className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/50 backdrop-blur-xs">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center">
+              <h3 className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
+                Nueva regla de clasificación
+              </h3>
+              <button
+                onClick={closeModal}
+                disabled={isSubmitting}
+                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+              >
+                <X className="w-4 h-4" />
               </button>
             </div>
-            
+
             <form onSubmit={handleClassify} className="p-6 space-y-4">
-              <div className="bg-blue-50 dark:bg-blue-900/20 p-3 rounded-lg text-sm text-blue-800 dark:text-blue-200 mb-4">
-                <span className="font-semibold block text-xs uppercase tracking-wide opacity-70 mb-1">Movimiento Original</span>
-                "{selectedItem.movimiento}"
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  1. Patrón de Identificación
-                </label>
-                <div className="relative">
-                  <Search className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
-                  <input
-                    type="text"
-                    required
-                    value={formData.patron}
-                    onChange={(e) => setFormData({...formData, patron: e.target.value})}
-                    className="w-full pl-9 pr-3 py-2 border border-gray-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white dark:bg-slate-700 dark:text-white text-sm"
-                    placeholder="Ej: NATURGY"
-                  />
+              <div className="bg-zinc-50 dark:bg-zinc-800/50 p-3.5 rounded-xl border border-zinc-200/70 dark:border-zinc-800">
+                <span className="font-medium block text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
+                  Movimiento a clasificar
+                </span>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 font-mono break-words">
+                      {selectedItem.movimiento}
+                    </p>
+                    {selectedItem.mas_datos && (
+                      <p className="text-[11px] text-zinc-500 mt-1">{selectedItem.mas_datos}</p>
+                    )}
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p
+                      className={`text-xs tabular-nums font-semibold ${
+                        Number(selectedItem.importe) >= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {formatCurrency(Number(selectedItem.importe))}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      {new Date(selectedItem.fecha).toLocaleDateString('es-ES')}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-gray-500 mt-1">Texto clave único que identifica este comercio.</p>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  2. Categoría
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Patrón de identificación
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={formData.patron}
+                  onChange={(e) => setFormData({ ...formData, patron: e.target.value })}
+                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm font-mono"
+                  placeholder="Ej: NATURGY"
+                />
+                <p className="text-[11px] text-zinc-500 mt-1">
+                  {formData.es_generica
+                    ? 'Coincide en cualquier parte del texto (ej. "REPSOL" en "REPSOL ESTACION 4521").'
+                    : 'Coincide solo como palabra completa. El patrón más largo tiene prioridad.'}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Categoría
                 </label>
                 <input
                   type="text"
                   required
                   value={formData.categoria}
-                  onChange={(e) => setFormData({...formData, categoria: e.target.value})}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white dark:bg-slate-700 dark:text-white text-sm"
+                  onChange={(e) => setFormData({ ...formData, categoria: e.target.value })}
+                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm"
                   placeholder="Selecciona o escribe una categoría..."
                   list="categorias-sugeridas"
                 />
                 <datalist id="categorias-sugeridas">
                   {uniqueCategories.length > 0 ? (
-                    uniqueCategories.map(cat => <option key={cat} value={cat} />)
+                    uniqueCategories.map((cat) => <option key={cat} value={cat} />)
                   ) : (
                     <>
                       <option value="Alimentación" />
                       <option value="Vivienda" />
-                      <option value="Transporte" />
+                      <option value="Recibos" />
+                      <option value="Automóvil" />
                       <option value="Ocio" />
                       <option value="Salud" />
-                      <option value="Suscripciones" />
+                      <option value="Ingresos" />
                     </>
                   )}
                 </datalist>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  3. Concepto Reducido
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Concepto reducido
                 </label>
                 <input
                   type="text"
-                  required
                   value={formData.concepto_reducido}
-                  onChange={(e) => setFormData({...formData, concepto_reducido: e.target.value})}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white dark:bg-slate-700 dark:text-white text-sm"
-                  placeholder={formData.categoria ? `Ej: Naturgy (Sugeridos de ${formData.categoria})` : "Escribe un nombre limpio..."}
+                  onChange={(e) => setFormData({ ...formData, concepto_reducido: e.target.value })}
+                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm"
+                  placeholder="Nombre corto (si está vacío, se usará la categoría)"
                   list="conceptos-sugeridos"
-                  disabled={!formData.categoria}
                 />
                 <datalist id="conceptos-sugeridos">
-                  {getSuggestedConcepts().map((concepto, idx) => (
-                    <option key={idx} value={concepto} />
+                  {suggestedConcepts.map((concepto) => (
+                    <option key={concepto} value={concepto} />
                   ))}
                 </datalist>
-                {!formData.categoria && (
-                  <p className="text-xs text-gray-400 mt-1">Selecciona primero una categoría para ver sugerencias.</p>
-                )}
               </div>
 
-              <div className="pt-4 flex gap-3">
+              <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200/70 dark:border-zinc-800">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formData.es_generica}
+                    onChange={(e) => setFormData({ ...formData, es_generica: e.target.checked })}
+                    className="mt-0.5 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-500 w-4 h-4"
+                  />
+                  <div>
+                    <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 block">
+                      Marcar como genérica
+                    </span>
+                    <span className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug block mt-0.5">
+                      Busca el patrón en cualquier parte del texto (solo para patrones inequívocos como &quot;REPSOL&quot;).
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              <div className="pt-2 flex gap-2.5 justify-end">
                 <button
                   type="button"
                   onClick={closeModal}
                   disabled={isSubmitting}
-                  className="flex-1 px-4 py-2 border border-gray-300 dark:border-slate-600 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors text-sm font-medium"
+                  className="h-9 px-4 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="flex-1 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-lg shadow-sm transition-colors text-sm font-medium flex items-center justify-center gap-2"
+                  className="h-9 px-4 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {isSubmitting ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       {processingMsg || 'Procesando...'}
                     </>
                   ) : (
                     <>
-                      <Plus className="w-4 h-4" />
-                      Guardar y Reprocesar
+                      <Plus className="w-3.5 h-3.5" />
+                      Guardar y aplicar
                     </>
                   )}
                 </button>

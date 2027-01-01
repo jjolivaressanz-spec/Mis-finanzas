@@ -1,28 +1,40 @@
-
 import React, { useState, useEffect } from 'react';
-import { supabase, formatCurrency } from '../services/supabase';
-import { Filter, ChevronRight, ChevronDown, Loader2, ArrowUpCircle, ArrowDownCircle, BarChart3, Table2, FileDown, Minimize2, Maximize2 } from 'lucide-react';
+import { formatCurrency } from '../services/supabase';
+import {
+  ChevronRight,
+  ChevronDown,
+  ArrowUpRight,
+  ArrowDownRight,
+  Table2,
+  FileDown,
+  Minimize2,
+  Maximize2,
+  Wallet,
+} from 'lucide-react';
 import YearSelector from './YearSelector';
+import AccountSelector from './AccountSelector';
+import { Cuenta, listarCuentas } from '../services/cuentas';
+import { fetchMovimientosFiltrados } from '../services/movimientos';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
 interface AnnualAnalysisProps {
+  selectedAccountId: string | null;
+  onAccountChange: (accountId: string | null) => void;
   onError: (msg: string) => void;
 }
 
-// Interface for the detailed breakdown
 interface BreakdownRow {
   originalName: string;
   months: number[];
   total: number;
 }
 
-// Updated Concept Row structure containing pre-calculated breakdown
 interface ConceptRow {
   name: string;
-  months: number[]; // Index 0 = Jan, 11 = Dec
+  months: number[];
   total: number;
-  hasMultipleOrigins: boolean; // True only if >1 unique original names exist
+  hasMultipleOrigins: boolean;
   breakdown: BreakdownRow[];
 }
 
@@ -42,35 +54,42 @@ interface FinancialData {
   totalExpenseYear: number;
 }
 
-const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({ onError }) => {
+const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
+  selectedAccountId,
+  onAccountChange,
+  onError,
+}) => {
   const [year, setYear] = useState(new Date().getFullYear());
   const [loading, setLoading] = useState(true);
   const [isReducedView, setIsReducedView] = useState(false);
+  const [cuentas, setCuentas] = useState<Cuenta[]>([]);
   const [data, setData] = useState<FinancialData>({
     income: [],
     expenses: [],
     totalIncomeByMonth: Array(12).fill(0),
     totalIncomeYear: 0,
     totalExpenseByMonth: Array(12).fill(0),
-    totalExpenseYear: 0
+    totalExpenseYear: 0,
   });
-  
-  // Inline Expansion State (key format: "type|category|concept")
+
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    listarCuentas()
+      .then(setCuentas)
+      .catch((err) => console.error(err));
+  }, []);
 
   const fetchAnnualData = async () => {
     setLoading(true);
     setExpandedKeys(new Set());
     try {
-      // Fetch raw data to calculate distinct original names client-side
-      const { data, error } = await supabase
-        .from('movimientos_bancarios')
-        .select('categoria, concepto_reducido, movimiento, importe, mes')
-        .eq('anyo', year);
-
-      if (error) throw error;
-
-      processData(data || []);
+      const rows = await fetchMovimientosFiltrados({
+        cuentaId: selectedAccountId,
+        anyo: year,
+        select: 'id, categoria, concepto_reducido, movimiento, importe, mes',
+      });
+      processData(rows);
     } catch (err: any) {
       console.error(err);
       onError(err.message || 'Error cargando análisis anual');
@@ -80,19 +99,23 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({ onError }) => {
   };
 
   const processData = (raw: any[]) => {
-    // Helper to process a subset of rows into CategoryGroups
-    const buildMatrix = (rows: any[], isExpense: boolean) => {
-      const categories: Record<string, Record<string, {
-        months: number[];
-        breakdownMap: Record<string, number[]>;
-      }>> = {};
+    const buildMatrix = (rows: any[]) => {
+      const categories: Record<
+        string,
+        Record<
+          string,
+          {
+            months: number[];
+            breakdownMap: Record<string, number[]>;
+          }
+        >
+      > = {};
 
-      rows.forEach(row => {
+      rows.forEach((row) => {
         const cat = row.categoria || 'Sin clasificar';
         const concept = row.concepto_reducido || row.movimiento || 'Varios';
-        const monthIdx = (row.mes || 0) - 1;
-        // Use absolute value for display
-        const amount = Math.abs(row.importe);
+        const monthIdx = (Number(row.mes) || 0) - 1;
+        const amount = Math.abs(Number(row.importe) || 0);
 
         if (monthIdx < 0 || monthIdx > 11) return;
 
@@ -100,14 +123,12 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({ onError }) => {
         if (!categories[cat][concept]) {
           categories[cat][concept] = {
             months: Array(12).fill(0),
-            breakdownMap: {}
+            breakdownMap: {},
           };
         }
 
-        // Add to main concept total
         categories[cat][concept].months[monthIdx] += amount;
 
-        // Add to breakdown map (grouping by original name)
         const origin = row.movimiento;
         if (!categories[cat][concept].breakdownMap[origin]) {
           categories[cat][concept].breakdownMap[origin] = Array(12).fill(0);
@@ -115,69 +136,70 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({ onError }) => {
         categories[cat][concept].breakdownMap[origin][monthIdx] += amount;
       });
 
-      // Convert to Array structure
-      return Object.keys(categories).sort().map(catName => {
-        const conceptsObj = categories[catName];
-        const rowsArr: ConceptRow[] = Object.keys(conceptsObj).sort().map(conceptName => {
-          const { months, breakdownMap } = conceptsObj[conceptName];
-          const total = months.reduce((a, b) => a + b, 0);
-          
-          const breakdownKeys = Object.keys(breakdownMap);
-          const hasMultipleOrigins = breakdownKeys.length > 1;
-          
-          const breakdown = breakdownKeys.map(origin => ({
-            originalName: origin,
-            months: breakdownMap[origin],
-            total: breakdownMap[origin].reduce((a, b) => a + b, 0)
-          })).sort((a, b) => b.total - a.total);
+      return Object.keys(categories)
+        .map((catName) => {
+          const conceptsObj = categories[catName];
+          const rowsArr: ConceptRow[] = Object.keys(conceptsObj)
+            .map((conceptName) => {
+              const { months, breakdownMap } = conceptsObj[conceptName];
+              const total = months.reduce((a, b) => a + b, 0);
+
+              const breakdownKeys = Object.keys(breakdownMap);
+              const hasMultipleOrigins = breakdownKeys.length > 1;
+
+              const breakdown = breakdownKeys
+                .map((origin) => ({
+                  originalName: origin,
+                  months: breakdownMap[origin],
+                  total: breakdownMap[origin].reduce((a, b) => a + b, 0),
+                }))
+                .sort((a, b) => b.total - a.total);
+
+              return {
+                name: conceptName,
+                months,
+                total,
+                hasMultipleOrigins,
+                breakdown,
+              };
+            })
+            .sort((a, b) => b.total - a.total);
+
+          const monthlyTotals = Array(12).fill(0);
+          let grandTotal = 0;
+
+          rowsArr.forEach((r) => {
+            r.months.forEach((val, idx) => (monthlyTotals[idx] += val));
+            grandTotal += r.total;
+          });
 
           return {
-            name: conceptName,
-            months,
-            total,
-            hasMultipleOrigins,
-            breakdown
+            name: catName,
+            rows: rowsArr,
+            monthlyTotals,
+            grandTotal,
           };
-        });
-
-        // Calculate Category Totals
-        const monthlyTotals = Array(12).fill(0);
-        let grandTotal = 0;
-
-        rowsArr.forEach(r => {
-          r.months.forEach((val, idx) => monthlyTotals[idx] += val);
-          grandTotal += r.total;
-        });
-
-        return {
-          name: catName,
-          rows: rowsArr,
-          monthlyTotals,
-          grandTotal
-        };
-      });
+        })
+        .sort((a, b) => b.grandTotal - a.grandTotal);
     };
 
-    // 1. Split Raw Data by Sign
-    const incomeRows = raw.filter(r => r.importe >= 0);
-    const expenseRows = raw.filter(r => r.importe < 0);
+    const incomeRows = raw.filter((r) => Number(r.importe) >= 0);
+    const expenseRows = raw.filter((r) => Number(r.importe) < 0);
 
-    // 2. Build Matrices
-    const incomeGroups = buildMatrix(incomeRows, false);
-    const expenseGroups = buildMatrix(expenseRows, true);
+    const incomeGroups = buildMatrix(incomeRows);
+    const expenseGroups = buildMatrix(expenseRows);
 
-    // 3. Calculate Global Totals
     const totalIncomeByMonth = Array(12).fill(0);
     let totalIncomeYear = 0;
-    incomeGroups.forEach(g => {
-      g.monthlyTotals.forEach((val, idx) => totalIncomeByMonth[idx] += val);
+    incomeGroups.forEach((g) => {
+      g.monthlyTotals.forEach((val, idx) => (totalIncomeByMonth[idx] += val));
       totalIncomeYear += g.grandTotal;
     });
 
     const totalExpenseByMonth = Array(12).fill(0);
     let totalExpenseYear = 0;
-    expenseGroups.forEach(g => {
-      g.monthlyTotals.forEach((val, idx) => totalExpenseByMonth[idx] += val);
+    expenseGroups.forEach((g) => {
+      g.monthlyTotals.forEach((val, idx) => (totalExpenseByMonth[idx] += val));
       totalExpenseYear += g.grandTotal;
     });
 
@@ -187,550 +209,530 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({ onError }) => {
       totalIncomeByMonth,
       totalIncomeYear,
       totalExpenseByMonth,
-      totalExpenseYear
+      totalExpenseYear,
     });
   };
 
   const toggleRow = (type: 'income' | 'expense', category: string, concept: string) => {
     const key = `${type}|${category}|${concept}`;
     const newExpanded = new Set(expandedKeys);
-
-    if (newExpanded.has(key)) {
-      newExpanded.delete(key);
-    } else {
-      newExpanded.add(key);
-    }
+    if (newExpanded.has(key)) newExpanded.delete(key);
+    else newExpanded.add(key);
     setExpandedKeys(newExpanded);
   };
 
+  const selectedAccountAlias = selectedAccountId
+    ? cuentas.find((c) => c.id === selectedAccountId)?.alias ?? null
+    : null;
+
   const generatePDF = () => {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    
-    // Set background color (Light Gray)
-    doc.setFillColor(248, 249, 250);
+
+    doc.setFillColor(250, 250, 250);
     doc.rect(0, 0, 297, 210, 'F');
 
-    // --- Colors ---
-    const colorIncome: [number, number, number] = [16, 185, 129]; // Emerald 500
-    const colorExpense: [number, number, number] = [59, 130, 246]; // Blue 500
-    const colorNet: [number, number, number] = [30, 41, 59]; // Slate 800
-    const colorText = [50, 50, 50];
-    const colorLightText = [100, 100, 100];
+    const colorIncome: [number, number, number] = [16, 185, 129];
+    const colorExpense: [number, number, number] = [37, 99, 235];
+    const colorNet: [number, number, number] = [24, 24, 27];
+    const colorText = [24, 24, 27];
+    const colorLightText = [113, 113, 122];
 
-    // --- Helpers ---
-    const formatCurrencySimple = (val: number) => val.toLocaleString('es-ES', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' €';
-    const formatVal = (val: number) => val !== 0 ? val.toLocaleString('es-ES', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : '-';
+    const formatCurrencySimple = (val: number) =>
+      val.toLocaleString('es-ES', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' €';
+    const formatVal = (val: number) =>
+      val !== 0
+        ? val.toLocaleString('es-ES', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
+        : '-';
 
-    // --- Header ---
     doc.setFontSize(18);
     doc.setTextColor(colorText[0], colorText[1], colorText[2]);
     doc.text(`Análisis Anual - ${year}`, 14, 15);
     doc.setFontSize(10);
     doc.setTextColor(colorLightText[0], colorLightText[1], colorLightText[2]);
-    doc.text('Resumen Financiero Global', 14, 20);
+    doc.text(
+      selectedAccountAlias
+        ? `Resumen Financiero — ${selectedAccountAlias}`
+        : 'Resumen Financiero Global',
+      14,
+      20
+    );
 
-    // --- KPI Cards (Top Left) ---
     const drawCard = (x: number, y: number, title: string, value: number, color: number[]) => {
-      doc.setDrawColor(200, 200, 200);
+      doc.setDrawColor(228, 228, 231);
       doc.setFillColor(255, 255, 255);
       doc.roundedRect(x, y, 60, 20, 2, 2, 'FD');
-      
+
       doc.setFontSize(9);
-      doc.setTextColor(colorText[0], colorText[1], colorText[2]);
+      doc.setTextColor(colorLightText[0], colorLightText[1], colorLightText[2]);
+      doc.setFont('helvetica', 'normal');
       doc.text(title, x + 3, y + 6);
-      
+
       doc.setFontSize(14);
       doc.setTextColor(colorText[0], colorText[1], colorText[2]);
       doc.setFont('helvetica', 'bold');
       doc.text(formatCurrencySimple(value), x + 3, y + 16);
-      
-      // Draw Arrow using vector lines (prevents font issues)
+
       doc.setDrawColor(color[0], color[1], color[2]);
       doc.setLineWidth(0.4);
       const ax = x + 54;
       const ay = y + 7;
-      // Diagonal line (bottom-left to top-right)
       doc.line(ax - 1.5, ay + 1.5, ax + 1.5, ay - 1.5);
-      // Arrowhead
       doc.line(ax + 1.5, ay - 1.5, ax - 0.5, ay - 1.5);
       doc.line(ax + 1.5, ay - 1.5, ax + 1.5, ay + 0.5);
-      
+
       doc.setFontSize(8);
       doc.setTextColor(colorLightText[0], colorLightText[1], colorLightText[2]);
       doc.setFont('helvetica', 'normal');
       doc.text('Ene-Dic', x + 48, y + 16);
     };
 
-    drawCard(14, 25, 'Ingresos Totales Acumulados', data.totalIncomeYear, colorIncome);
-    drawCard(78, 25, 'Gastos Totales Acumulados', data.totalExpenseYear, colorExpense);
-    
     const netBalance = data.totalIncomeYear - data.totalExpenseYear;
-    const netColor = netBalance >= 0 ? colorIncome : [239, 68, 68]; // Red for negative
-    drawCard(142, 25, 'Balance Neto Actual', netBalance, netColor);
+    const netColor = netBalance >= 0 ? colorIncome : [225, 29, 72];
+    drawCard(14, 25, 'Ingresos Totales', data.totalIncomeYear, colorIncome);
+    drawCard(78, 25, 'Gastos Totales', data.totalExpenseYear, colorExpense);
+    drawCard(142, 25, 'Balance Neto', netBalance, netColor);
 
-
-    // --- Charts Area (Right Side) ---
-    // Bar Chart: Ingresos vs Gastos Mensuales
     const chartX = 210;
     const chartY = 25;
     const chartW = 75;
-    const chartH = 50;
+    const chartH = 52;
     const chartPadding = 4;
     const titleHeight = 8;
     const xAxisHeight = 4;
     const yAxisWidth = 8;
 
-    doc.setDrawColor(220, 220, 220);
+    doc.setDrawColor(228, 228, 231);
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(chartX, chartY, chartW, chartH, 2, 2, 'FD');
 
     doc.setFontSize(8);
-    doc.setTextColor(0, 0, 0);
+    doc.setTextColor(24, 24, 27);
     doc.setFont('helvetica', 'bold');
-    doc.text(`Ingresos vs Gastos Mensuales (${year})`, chartX + chartW / 2, chartY + 6, { align: 'center' });
+    doc.text(`Ingresos vs Gastos (${year})`, chartX + chartW / 2, chartY + 6, { align: 'center' });
 
-    // Chart Area Dimensions
     const plotX = chartX + chartPadding + yAxisWidth;
     const plotY = chartY + titleHeight;
-    const plotW = chartW - (chartPadding * 2) - yAxisWidth;
+    const plotW = chartW - chartPadding * 2 - yAxisWidth;
     const plotH = chartH - titleHeight - chartPadding - xAxisHeight;
     const plotBottom = plotY + plotH;
 
     const maxVal = Math.max(...data.totalIncomeByMonth, ...data.totalExpenseByMonth, 1);
-    // Round up maxVal to nice number
     const niceMax = Math.ceil(maxVal / 1000) * 1000 || 1000;
 
-    // Draw Grid & Y-Axis Labels
     doc.setFontSize(5);
     doc.setTextColor(150, 150, 150);
     doc.setFont('helvetica', 'normal');
-    
-    const steps = 4;
-    for (let i = 0; i <= steps; i++) {
-        const val = (niceMax / steps) * i;
-        const yPos = plotBottom - ((val / niceMax) * plotH);
-        
-        // Grid line
-        doc.setDrawColor(240, 240, 240);
-        doc.line(plotX, yPos, plotX + plotW, yPos);
-        
-        // Label (Compact format: 1k, 2k...)
-        const label = val >= 1000 ? (val / 1000).toFixed(0) + 'k' : val.toString();
-        doc.text(label, plotX - 1, yPos + 1, { align: 'right' });
+
+    for (let i = 0; i <= 4; i++) {
+      const val = (niceMax / 4) * i;
+      const yPos = plotBottom - (val / niceMax) * plotH;
+      doc.setDrawColor(240, 240, 240);
+      doc.line(plotX, yPos, plotX + plotW, yPos);
+      const label = val >= 1000 ? (val / 1000).toFixed(0) + 'k' : val.toString();
+      doc.text(label, plotX - 1, yPos + 1, { align: 'right' });
     }
 
-    // Draw Bars & X-Axis Labels
     const barGroupW = plotW / 12;
     const barW = barGroupW * 0.35;
     const barSpacing = barGroupW * 0.1;
-    
     const monthInitials = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 
     data.totalIncomeByMonth.forEach((inc, i) => {
-        const exp = data.totalExpenseByMonth[i];
-        const xCenter = plotX + (i * barGroupW) + (barGroupW / 2);
-        
-        // Income Bar
-        const incH = (inc / niceMax) * plotH;
-        doc.setFillColor(colorIncome[0], colorIncome[1], colorIncome[2]);
-        if (inc > 0) doc.rect(xCenter - barW - (barSpacing/2), plotBottom - incH, barW, incH, 'F');
+      const exp = data.totalExpenseByMonth[i];
+      const xCenter = plotX + i * barGroupW + barGroupW / 2;
 
-        // Expense Bar
-        const expH = (exp / niceMax) * plotH;
-        doc.setFillColor(colorExpense[0], colorExpense[1], colorExpense[2]);
-        if (exp > 0) doc.rect(xCenter + (barSpacing/2), plotBottom - expH, barW, expH, 'F');
+      const incH = (inc / niceMax) * plotH;
+      doc.setFillColor(colorIncome[0], colorIncome[1], colorIncome[2]);
+      if (inc > 0) doc.rect(xCenter - barW - barSpacing / 2, plotBottom - incH, barW, incH, 'F');
 
-        // X-Axis Label
-        doc.setTextColor(100, 100, 100);
-        doc.text(monthInitials[i], xCenter, plotBottom + 3, { align: 'center' });
+      const expH = (exp / niceMax) * plotH;
+      doc.setFillColor(colorExpense[0], colorExpense[1], colorExpense[2]);
+      if (exp > 0) doc.rect(xCenter + barSpacing / 2, plotBottom - expH, barW, expH, 'F');
+
+      doc.setTextColor(113, 113, 122);
+      doc.text(monthInitials[i], xCenter, plotBottom + 3, { align: 'center' });
     });
 
-    // Donut Chart: Composición de Gastos
-    const donutX = 210;
-    const donutY = 80;
-    const donutW = 75;
-    const donutH = 60; // Taller to accommodate legend
+    const allMonths = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    const tableColStyles = {
+      0: { halign: 'left', fontStyle: 'bold', cellWidth: 35 },
+      1: { cellWidth: 11, halign: 'right' },
+      2: { cellWidth: 11, halign: 'right' },
+      3: { cellWidth: 11, halign: 'right' },
+      4: { cellWidth: 11, halign: 'right' },
+      5: { cellWidth: 11, halign: 'right' },
+      6: { cellWidth: 11, halign: 'right' },
+      7: { cellWidth: 11, halign: 'right' },
+      8: { cellWidth: 11, halign: 'right' },
+      9: { cellWidth: 11, halign: 'right' },
+      10: { cellWidth: 11, halign: 'right' },
+      11: { cellWidth: 11, halign: 'right' },
+      12: { cellWidth: 11, halign: 'right' },
+      13: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
+    };
 
-    doc.setDrawColor(220, 220, 220);
+    const incomeBody = data.income.map((g) => [
+      g.name,
+      ...g.monthlyTotals.map((v) => formatVal(v)),
+      formatCurrencySimple(g.grandTotal),
+    ]);
+    incomeBody.push([
+      'TOTAL INGRESOS',
+      ...data.totalIncomeByMonth.map((v) => formatVal(v)),
+      formatCurrencySimple(data.totalIncomeYear),
+    ]);
+
+    autoTable(doc, {
+      startY: 50,
+      head: [['INGRESOS', ...allMonths, 'Total']],
+      body: incomeBody,
+      theme: 'grid',
+      styles: { fontSize: 6, cellPadding: 1, halign: 'right' },
+      headStyles: { fillColor: colorIncome, textColor: [255, 255, 255], halign: 'center', fontStyle: 'bold' },
+      columnStyles: tableColStyles as any,
+      margin: { left: 14, right: 90 },
+      didParseCell: (cellData) => {
+        if (cellData.row.index === incomeBody.length - 1) {
+          cellData.cell.styles.fillColor = colorIncome;
+          cellData.cell.styles.textColor = [255, 255, 255];
+          cellData.cell.styles.fontStyle = 'bold';
+        }
+      },
+    });
+
+    const expenseBody = data.expenses.map((g) => [
+      g.name,
+      ...g.monthlyTotals.map((v) => formatVal(v)),
+      formatCurrencySimple(g.grandTotal),
+    ]);
+    expenseBody.push([
+      'TOTAL GASTOS',
+      ...data.totalExpenseByMonth.map((v) => formatVal(v)),
+      formatCurrencySimple(data.totalExpenseYear),
+    ]);
+
+    autoTable(doc, {
+      startY: (doc as any).lastAutoTable.finalY + 5,
+      head: [['GASTOS', ...allMonths, 'Total']],
+      body: expenseBody,
+      theme: 'grid',
+      styles: { fontSize: 6, cellPadding: 1, halign: 'right' },
+      headStyles: { fillColor: colorExpense, textColor: [255, 255, 255], halign: 'center', fontStyle: 'bold' },
+      columnStyles: tableColStyles as any,
+      margin: { left: 14, right: 90 },
+      didParseCell: (cellData) => {
+        if (cellData.row.index === expenseBody.length - 1) {
+          cellData.cell.styles.fillColor = colorExpense;
+          cellData.cell.styles.textColor = [255, 255, 255];
+          cellData.cell.styles.fontStyle = 'bold';
+        }
+      },
+    });
+
+    const netByMonth = data.totalIncomeByMonth.map((inc, i) => inc - data.totalExpenseByMonth[i]);
+    const netYearVal = data.totalIncomeYear - data.totalExpenseYear;
+
+    autoTable(doc, {
+      startY: (doc as any).lastAutoTable.finalY + 2,
+      head: [],
+      body: [['BALANCE NETO', ...netByMonth.map((v) => formatVal(v)), formatCurrencySimple(netYearVal)]],
+      theme: 'grid',
+      styles: {
+        fontSize: 6,
+        cellPadding: 1.5,
+        halign: 'right',
+        fillColor: colorNet,
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+      columnStyles: tableColStyles as any,
+      margin: { left: 14, right: 90 },
+      didParseCell: (cellData) => {
+        if (cellData.column.index >= 1 && cellData.column.index <= 12) {
+          const val = netByMonth[cellData.column.index - 1];
+          if (val !== 0) {
+            cellData.cell.styles.textColor = val < 0 ? [251, 113, 133] : [52, 211, 153];
+          }
+        } else if (cellData.column.index === 13) {
+          cellData.cell.styles.textColor = netYearVal < 0 ? [251, 113, 133] : [52, 211, 153];
+        }
+      },
+    });
+
+    const donutX = 210;
+    const donutY = 82;
+    const donutW = 75;
+    const tableBottom = Math.min(194, (doc as any).lastAutoTable.finalY || 165);
+    const donutH = Math.max(78, tableBottom - donutY);
+
+    doc.setDrawColor(228, 228, 231);
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(donutX, donutY, donutW, donutH, 2, 2, 'FD');
 
-    doc.setFontSize(9);
-    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(8.5);
+    doc.setTextColor(24, 24, 27);
     doc.setFont('helvetica', 'bold');
     doc.text(`Composición de Gastos (${year})`, donutX + donutW / 2, donutY + 6, { align: 'center' });
 
-    // Calculate expenses and group categories with < 4% under "Otros" (so LUA is shown at 4.51%)
-    const expenseCategories = data.expenses.map(g => ({ name: g.name, total: g.grandTotal }))
-                                           .sort((a, b) => b.total - a.total);
-    
-    const totalAllExpenses = expenseCategories.reduce((acc, curr) => acc + curr.total, 0);
-    const threshold = totalAllExpenses > 0 ? totalAllExpenses * 0.04 : 0;
+    const expenseCategories = data.expenses
+      .filter((g) => g.grandTotal > 0)
+      .map((g) => ({ name: g.name, total: g.grandTotal }))
+      .sort((a, b) => b.total - a.total);
+    const totalExpForChart = expenseCategories.reduce((acc, curr) => acc + curr.total, 0) || 1;
 
-    const mainExpenses = totalAllExpenses > 0 
-      ? expenseCategories.filter(curr => curr.total >= threshold)
-      : [...expenseCategories];
-    const otherExpenses = totalAllExpenses > 0 
-      ? expenseCategories.filter(curr => curr.total < threshold)
-      : [];
-    const otherExpensesTotal = otherExpenses.reduce((acc, curr) => acc + curr.total, 0);
-
-    const topExpenses = [...mainExpenses];
-    if (otherExpensesTotal > 0) {
-        topExpenses.push({ name: 'Otros', total: otherExpensesTotal });
-    }
-    const totalExpForChart = totalAllExpenses || 1;
-
-    // Chart Dimensions
-    const centerX = donutX + 55;
-    const centerY = donutY + 35;
-    const outerRadius = 16;
-    const innerRadius = 9;
-    
-    // Expanded, harmonized 15-color palette (no repeats!)
     const pieColors = [
-        [59, 130, 246],  // Blue (Vibrant)
-        [16, 185, 129],  // Emerald (Green)
-        [245, 158, 11],  // Amber (Orange-yellow)
-        [239, 68, 68],   // Red (Vibrant)
-        [139, 92, 246],  // Violet (Purple)
-        [20, 184, 166],  // Teal (Cyan-green)
-        [249, 115, 22],  // Orange (Vibrant)
-        [236, 72, 153],  // Pink (Vibrant)
-        [99, 102, 241],  // Indigo (Deep Blue)
-        [14, 165, 233],  // Sky (Light Blue)
-        [217, 70, 239],  // Fuchsia (Magenta)
-        [132, 204, 22],  // Lime (Yellow-green)
-        [6, 182, 212],   // Cyan (Light Teal)
-        [234, 179, 8],    // Yellow (Vibrant)
-        [168, 85, 247]   // Purple (Medium Purple)
+      [37, 99, 235],
+      [13, 148, 136],
+      [99, 102, 241],
+      [217, 119, 6],
+      [225, 29, 72],
+      [124, 58, 237],
+      [2, 132, 199],
+      [71, 85, 105],
+      [5, 150, 105],
+      [219, 39, 119],
     ];
 
-    let currentAngle = -Math.PI / 2; // Start at 12 o'clock
-    let activeColorIndex = 0;
+    const nCats = Math.max(1, expenseCategories.length);
+    const legendRows = Math.ceil(nCats / 2);
+    const legendRowH = Math.max(3.6, Math.min(5, (donutH - 42) / Math.max(legendRows, 1)));
+    const legendH = legendRows * legendRowH + 3;
+    const donutBandH = Math.max(32, donutH - 10 - legendH);
+    const outerRadius = Math.min(16, donutBandH * 0.42);
+    const innerRadius = outerRadius * 0.56;
+    const centerX = donutX + donutW / 2;
+    const centerY = donutY + 9 + donutBandH / 2;
 
-    topExpenses.forEach((item, index) => {
-        const sliceFraction = item.total / totalExpForChart;
-        const sliceAngle = sliceFraction * 2 * Math.PI;
-        const endAngle = currentAngle + sliceAngle;
-        
-        // Define color: Neutral slate gray for 'Otros', cycle unique palette for others
-        let color = [100, 116, 139]; 
-        if (item.name.toLowerCase() !== 'otros') {
-            color = pieColors[activeColorIndex % pieColors.length];
-            activeColorIndex++;
+    let currentAngle = -Math.PI / 2;
+    expenseCategories.forEach((item, index) => {
+      const sliceFraction = item.total / totalExpForChart;
+      const sliceAngle = sliceFraction * 2 * Math.PI;
+      const endAngle = currentAngle + sliceAngle;
+      const color = pieColors[index % pieColors.length];
+
+      const points: { x: number; y: number }[] = [];
+      const step = 0.08;
+      for (let a = currentAngle; a < endAngle; a += step) {
+        points.push({ x: centerX + outerRadius * Math.cos(a), y: centerY + outerRadius * Math.sin(a) });
+      }
+      points.push({ x: centerX + outerRadius * Math.cos(endAngle), y: centerY + outerRadius * Math.sin(endAngle) });
+      for (let a = endAngle; a > currentAngle; a -= step) {
+        points.push({ x: centerX + innerRadius * Math.cos(a), y: centerY + innerRadius * Math.sin(a) });
+      }
+      points.push({ x: centerX + innerRadius * Math.cos(currentAngle), y: centerY + innerRadius * Math.sin(currentAngle) });
+
+      if (points.length > 1) {
+        const lines: number[][] = [];
+        for (let i = 1; i < points.length; i++) {
+          lines.push([points[i].x - points[i - 1].x, points[i].y - points[i - 1].y]);
         }
-        
-        // Draw Slice (Donut Segment)
-        // We approximate the arc using small line segments
-        const points: {x: number, y: number}[] = [];
-        const step = 0.1; // radian step
-
-        // Outer Arc
-        for (let a = currentAngle; a < endAngle; a += step) {
-            points.push({
-                x: centerX + outerRadius * Math.cos(a),
-                y: centerY + outerRadius * Math.sin(a)
-            });
-        }
-        points.push({
-            x: centerX + outerRadius * Math.cos(endAngle),
-            y: centerY + outerRadius * Math.sin(endAngle)
-        });
-
-        // Inner Arc (Reverse)
-        for (let a = endAngle; a > currentAngle; a -= step) {
-            points.push({
-                x: centerX + innerRadius * Math.cos(a),
-                y: centerY + innerRadius * Math.sin(a)
-            });
-        }
-        points.push({
-            x: centerX + innerRadius * Math.cos(currentAngle),
-            y: centerY + innerRadius * Math.sin(currentAngle)
-        });
-
-        // Convert to relative lines for jsPDF
-        if (points.length > 0) {
-            const startX = points[0].x;
-            const startY = points[0].y;
-            const lines: number[][] = [];
-            
-            for (let i = 1; i < points.length; i++) {
-                lines.push([points[i].x - points[i-1].x, points[i].y - points[i-1].y]);
-            }
-            
-            doc.setFillColor(color[0], color[1], color[2]);
-            doc.lines(lines, startX, startY, [1, 1], 'F', true);
-        }
-
-        // Draw Legend (dynamically space and scale font size if there are many slices)
-        const N = topExpenses.length;
-        const spacing = N > 6 ? Math.min(7, 40 / N) : 7;
-        const legendY = donutY + 12 + (index * spacing);
-        const rectSize = N > 6 ? 2 : 3;
-        const fontSize = N > 8 ? 5.5 : (N > 6 ? 6.5 : 7);
-        
         doc.setFillColor(color[0], color[1], color[2]);
-        doc.rect(donutX + 5, legendY, rectSize, rectSize, 'F');
-        doc.setFontSize(fontSize);
-        doc.setTextColor(50, 50, 50);
-        doc.setFont('helvetica', 'normal');
-        const percent = ((item.total / totalExpForChart) * 100).toFixed(1);
-        // Truncate name if too long
-        let name = item.name;
-        if (name.length > 15) name = name.substring(0, 13) + '...';
-        doc.text(`${name} (${percent}%)`, donutX + 10, legendY + (N > 6 ? (N > 8 ? 1.8 : 2.2) : 2.5));
+        doc.lines(lines, points[0].x, points[0].y, [1, 1], 'F', true);
+      }
 
-        currentAngle = endAngle;
+      const col = Math.floor(index / legendRows);
+      const row = index % legendRows;
+      const colW = (donutW - 8) / 2;
+      const lx = donutX + 4 + col * colW;
+      const ly = donutY + 9 + donutBandH + row * legendRowH;
+      doc.setFillColor(color[0], color[1], color[2]);
+      doc.rect(lx, ly, 2.2, 2.2, 'F');
+      doc.setFontSize(5.2);
+      doc.setTextColor(63, 63, 70);
+      doc.setFont('helvetica', 'normal');
+      const percent = ((item.total / totalExpForChart) * 100).toFixed(1);
+      const shortName = item.name.length > 13 ? item.name.substring(0, 12) + '…' : item.name;
+      doc.text(`${shortName} (${percent}%)`, lx + 3.2, ly + 1.9);
+
+      currentAngle = endAngle;
     });
-    
-    // Draw "Total" text in the hole
-    doc.setTextColor(100, 100, 100);
-    doc.setFontSize(6);
-    doc.text('Total', centerX, centerY - 2, { align: 'center' });
-    doc.setTextColor(50, 50, 50);
-    doc.setFontSize(8);
+
+    doc.setTextColor(113, 113, 122);
+    doc.setFontSize(5.5);
+    doc.text('Total', centerX, centerY - 1.5, { align: 'center' });
+    doc.setTextColor(24, 24, 27);
+    doc.setFontSize(7.5);
     doc.setFont('helvetica', 'bold');
-    doc.text(formatCurrencySimple(totalExpForChart), centerX, centerY + 2, { align: 'center' });
+    doc.text(formatCurrencySimple(totalExpForChart), centerX, centerY + 2.2, { align: 'center' });
 
-
-    // --- Tables (Left Side) ---
-    const allMonths = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-    
-    // Define column styles for alignment
-    // Total width available: 297 - 14 (left) - 90 (right) = 193mm
-    // Col 0: 35mm
-    // Cols 1-12: 11mm * 12 = 132mm
-    // Col 13 (Total): 26mm
-    // Total: 35 + 132 + 26 = 193mm
-    const tableColStyles = {
-        0: { halign: 'left', fontStyle: 'bold', cellWidth: 35 },
-        1: { cellWidth: 11, halign: 'right' },
-        2: { cellWidth: 11, halign: 'right' },
-        3: { cellWidth: 11, halign: 'right' },
-        4: { cellWidth: 11, halign: 'right' },
-        5: { cellWidth: 11, halign: 'right' },
-        6: { cellWidth: 11, halign: 'right' },
-        7: { cellWidth: 11, halign: 'right' },
-        8: { cellWidth: 11, halign: 'right' },
-        9: { cellWidth: 11, halign: 'right' },
-        10: { cellWidth: 11, halign: 'right' },
-        11: { cellWidth: 11, halign: 'right' },
-        12: { cellWidth: 11, halign: 'right' },
-        13: { cellWidth: 26, halign: 'right', fontStyle: 'bold' }
-    };
-
-    // 1. Ingresos Table
-    const incomeBody = data.income.map(g => [
-        g.name,
-        ...g.monthlyTotals.map(v => formatVal(v)),
-        formatCurrencySimple(g.grandTotal)
-    ]);
-    
-    // Add Total Row for Income
-    incomeBody.push([
-        'TOTAL INGRESOS',
-        ...data.totalIncomeByMonth.map(v => formatVal(v)),
-        formatCurrencySimple(data.totalIncomeYear)
-    ]);
-
-    autoTable(doc, {
-        startY: 50,
-        head: [['INGRESOS', ...allMonths, 'Total']],
-        body: incomeBody,
-        theme: 'grid',
-        styles: { fontSize: 6, cellPadding: 1, halign: 'right' },
-        headStyles: { fillColor: colorIncome, textColor: [255, 255, 255], halign: 'center', fontStyle: 'bold' },
-        columnStyles: tableColStyles as any,
-        margin: { left: 14, right: 90 }, // Leave space for charts
-        didParseCell: (data) => {
-            if (data.row.index === incomeBody.length - 1) {
-                data.cell.styles.fillColor = colorIncome;
-                data.cell.styles.textColor = [255, 255, 255];
-                data.cell.styles.fontStyle = 'bold';
-            }
-        }
-    });
-
-    // 2. Gastos Table
-    const expenseBody = data.expenses.map(g => [
-        g.name,
-        ...g.monthlyTotals.map(v => formatVal(v)),
-        formatCurrencySimple(g.grandTotal)
-    ]);
-
-    // Add Total Row for Expenses
-    expenseBody.push([
-        'TOTAL GASTOS',
-        ...data.totalExpenseByMonth.map(v => formatVal(v)),
-        formatCurrencySimple(data.totalExpenseYear)
-    ]);
-
-    autoTable(doc, {
-        startY: (doc as any).lastAutoTable.finalY + 5,
-        head: [['GASTOS', ...allMonths, 'Total']],
-        body: expenseBody,
-        theme: 'grid',
-        styles: { fontSize: 6, cellPadding: 1, halign: 'right' },
-        headStyles: { fillColor: colorExpense, textColor: [255, 255, 255], halign: 'center', fontStyle: 'bold' },
-        columnStyles: tableColStyles as any,
-        margin: { left: 14, right: 90 },
-        didParseCell: (data) => {
-            if (data.row.index === expenseBody.length - 1) {
-                data.cell.styles.fillColor = colorExpense;
-                data.cell.styles.textColor = [255, 255, 255];
-                data.cell.styles.fontStyle = 'bold';
-            }
-        }
-    });
-
-    // 3. Balance Row
-    const netByMonth = data.totalIncomeByMonth.map((inc, i) => inc - data.totalExpenseByMonth[i]);
-    const netYear = data.totalIncomeYear - data.totalExpenseYear;
-
-    autoTable(doc, {
-        startY: (doc as any).lastAutoTable.finalY + 2,
-        head: [],
-        body: [[
-            'BALANCE NETO',
-            ...netByMonth.map(v => formatVal(v)),
-            formatCurrencySimple(netYear)
-        ]],
-        theme: 'grid',
-        styles: { 
-            fontSize: 6, 
-            cellPadding: 1.5, 
-            halign: 'right', 
-            fillColor: colorNet, 
-            textColor: [255, 255, 255], 
-            fontStyle: 'bold' 
-        },
-        columnStyles: tableColStyles as any,
-        margin: { left: 14, right: 90 },
-        didParseCell: (data) => {
-             // Colorize net values
-             const valStr = data.cell.raw as string;
-             if (data.column.index > 0 && typeof valStr === 'string' && valStr !== '-') {
-                 const num = parseFloat(valStr.replace('.', '').replace(' €', '').replace(',', '.'));
-                 if (num < 0) {
-                     data.cell.styles.textColor = [248, 113, 113]; // Red
-                 } else {
-                     data.cell.styles.textColor = [52, 211, 153]; // Green
-                 }
-             }
-        }
-    });
-
-    // Footer
     const pageCount = doc.getNumberOfPages();
     doc.setFontSize(8);
+    doc.setFont('helvetica', 'normal');
     doc.setTextColor(150, 150, 150);
-    doc.text(`Generado el: ${new Date().toLocaleDateString()}`, 280, 200, { align: 'right' });
-    doc.text(`1 de ${pageCount}`, 148, 200, { align: 'center' });
+    doc.text(`Generado el: ${new Date().toLocaleDateString('es-ES')}`, 283, 202, { align: 'right' });
+    doc.text(`1 de ${pageCount}`, 148, 202, { align: 'center' });
 
-    doc.save(`Analisis_Anual_${year}.pdf`);
+    const suffix = selectedAccountAlias ? `_${selectedAccountAlias.replace(/\s+/g, '_')}` : '';
+    doc.save(`Analisis_Anual_${year}${suffix}.pdf`);
   };
 
   useEffect(() => {
     fetchAnnualData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year]);
+  }, [year, selectedAccountId]);
 
   const monthLabels = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
   const getCellClass = (val: number, isSubRow = false) => {
-    if (val === 0) return 'text-gray-300 dark:text-slate-800';
-    return isSubRow 
-      ? 'text-gray-600 dark:text-gray-400 font-normal' 
-      : 'text-gray-700 dark:text-gray-200 font-medium';
+    if (val === 0) return 'text-zinc-300 dark:text-zinc-700';
+    return isSubRow
+      ? 'text-zinc-500 dark:text-zinc-400 font-normal'
+      : 'text-zinc-700 dark:text-zinc-200 font-medium';
   };
 
-  // Helper component to render a list of groups (Income or Expense)
-  const RenderSection = ({ groups, type }: { groups: CategoryGroup[], type: 'income' | 'expense' }) => {
+  const netYear = data.totalIncomeYear - data.totalExpenseYear;
+
+  const RenderSection = ({
+    groups,
+    type,
+  }: {
+    groups: CategoryGroup[];
+    type: 'income' | 'expense';
+  }) => {
     const isIncome = type === 'income';
-    const textColor = isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400';
-    const headerBg = isIncome ? 'bg-emerald-50/50 dark:bg-emerald-900/10' : 'bg-blue-50/50 dark:bg-blue-900/10';
-    const stickyHeaderBg = isIncome ? 'bg-emerald-50 dark:bg-emerald-900/20' : 'bg-blue-50 dark:bg-blue-900/20';
-    const borderLeftColor = isIncome ? 'border-l-emerald-500' : 'border-l-blue-500';
+    const accentText = isIncome
+      ? 'text-emerald-700 dark:text-emerald-400'
+      : 'text-zinc-900 dark:text-zinc-100';
+    const borderLeft = isIncome ? 'border-l-emerald-500' : 'border-l-zinc-400 dark:border-l-zinc-600';
 
     return (
       <>
         {groups.map((group) => (
           <React.Fragment key={`${type}-${group.name}`}>
-            {/* Category Header Row */}
-            <tr className={headerBg}>
-              <td className={`sticky left-0 z-10 ${stickyHeaderBg} px-4 py-2 text-left font-bold ${textColor} text-sm border-r border-gray-200 dark:border-slate-700 border-l-4 ${borderLeftColor}`}>
+            <tr
+              className={
+                isReducedView
+                  ? 'hover:bg-zinc-50 dark:hover:bg-zinc-800/40 border-b border-zinc-100 dark:border-zinc-800/70'
+                  : 'bg-zinc-50/90 dark:bg-zinc-800/40 border-b border-zinc-200/60 dark:border-zinc-800'
+              }
+            >
+              <td
+                className={`sticky left-0 z-10 ${
+                  isReducedView
+                    ? 'bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 font-medium'
+                    : `bg-zinc-50 dark:bg-zinc-800/90 font-semibold ${accentText}`
+                } px-4 py-2.5 text-left text-[13px] border-r border-zinc-200/70 dark:border-zinc-800 border-l-2 ${borderLeft}`}
+              >
                 {group.name}
               </td>
               {group.monthlyTotals.map((total, idx) => (
-                <td key={idx} className={`px-3 py-2 text-xs font-bold ${textColor}`}>
-                   {total > 0 ? formatCurrency(total).replace('€', '') : '-'}
+                <td
+                  key={idx}
+                  className={`px-3 py-2.5 text-xs tabular-nums ${
+                    isReducedView
+                      ? 'text-zinc-700 dark:text-zinc-300'
+                      : `font-semibold ${accentText}`
+                  }`}
+                >
+                  {total > 0 ? formatCurrency(total).replace('€', '') : '—'}
                 </td>
               ))}
-              <td className={`px-4 py-2 text-sm font-bold ${textColor} opacity-80 bg-white/50 dark:bg-black/20`}>
+              <td
+                className={`px-4 py-2.5 text-[13px] tabular-nums font-semibold ${accentText} bg-zinc-100/50 dark:bg-zinc-800/60`}
+              >
                 {formatCurrency(group.grandTotal)}
               </td>
             </tr>
-            
-            {/* Concept Rows */}
-            {!isReducedView && group.name !== 'Sin clasificar' && group.rows.map((row) => {
-              const rowKey = `${type}|${group.name}|${row.name}`;
-              const isExpanded = expandedKeys.has(rowKey);
-              const showDropdown = row.hasMultipleOrigins;
 
-              return (
-                <React.Fragment key={rowKey}>
-                  {/* Main Row */}
-                  <tr className={`hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors group ${isExpanded ? 'bg-slate-50 dark:bg-slate-800/50' : ''}`}>
-                    <td className="sticky left-0 z-10 bg-white dark:bg-slate-800 group-hover:bg-slate-50 dark:group-hover:bg-slate-700/30 px-4 py-2 text-left text-sm border-r border-slate-100 dark:border-slate-700 pl-8 transition-colors">
-                      <div 
-                        className={`flex items-center gap-2 select-none ${showDropdown ? 'cursor-pointer' : ''}`}
-                        onClick={() => showDropdown && toggleRow(type, group.name, row.name)}
-                      >
-                        {showDropdown && (
-                          <div className="text-gray-400 hover:text-blue-500 transition-colors">
-                             {isExpanded ? (
-                               <ChevronDown className="w-3 h-3" />
-                             ) : (
-                               <ChevronRight className="w-3 h-3" />
-                             )}
-                          </div>
-                        )}
-                        <span className={`${isExpanded ? `font-bold ${textColor}` : 'text-gray-600 dark:text-gray-300'} ${!showDropdown ? 'ml-5' : ''}`}>
-                          {row.name}
-                        </span>
-                      </div>
-                    </td>
-                    {row.months.map((val, mIdx) => (
-                      <td key={mIdx} className={`px-3 py-2 text-xs border-r border-dashed border-gray-100 dark:border-slate-800 ${getCellClass(val)}`}>
-                         {val > 0 ? val.toLocaleString('es-ES', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) : ''}
+            {!isReducedView &&
+              group.name.toLowerCase() !== 'sin clasificar' &&
+              group.rows.map((row) => {
+                const rowKey = `${type}|${group.name}|${row.name}`;
+                const isExpanded = expandedKeys.has(rowKey);
+                const showDropdown = row.hasMultipleOrigins;
+
+                return (
+                  <React.Fragment key={rowKey}>
+                    <tr
+                      className={`hover:bg-zinc-50/70 dark:hover:bg-zinc-800/30 transition-colors border-b border-zinc-100 dark:border-zinc-800/60 ${
+                        isExpanded ? 'bg-zinc-50/80 dark:bg-zinc-800/30' : ''
+                      }`}
+                    >
+                      <td className="sticky left-0 z-10 bg-white dark:bg-zinc-900 px-4 py-2 text-left text-[13px] border-r border-zinc-100 dark:border-zinc-800 pl-7">
+                        <div
+                          className={`flex items-center gap-2 select-none ${
+                            showDropdown ? 'cursor-pointer' : ''
+                          }`}
+                          onClick={() => showDropdown && toggleRow(type, group.name, row.name)}
+                        >
+                          {showDropdown ? (
+                            <span className="text-zinc-400">
+                              {isExpanded ? (
+                                <ChevronDown className="w-3 h-3" />
+                              ) : (
+                                <ChevronRight className="w-3 h-3" />
+                              )}
+                            </span>
+                          ) : (
+                            <span className="w-3" />
+                          )}
+                          <span
+                            className={
+                              isExpanded
+                                ? 'font-semibold text-zinc-900 dark:text-white'
+                                : 'text-zinc-600 dark:text-zinc-300'
+                            }
+                          >
+                            {row.name}
+                          </span>
+                        </div>
                       </td>
-                    ))}
-                    <td className="px-4 py-2 text-sm font-semibold text-gray-800 dark:text-gray-200 bg-gray-50/50 dark:bg-slate-800/50 border-l border-gray-200 dark:border-slate-700">
-                      {formatCurrency(row.total)}
-                    </td>
-                  </tr>
+                      {row.months.map((val, mIdx) => (
+                        <td
+                          key={mIdx}
+                          className={`px-3 py-2 text-xs tabular-nums border-r border-dashed border-zinc-100 dark:border-zinc-800/60 ${getCellClass(
+                            val
+                          )}`}
+                        >
+                          {val > 0
+                            ? val.toLocaleString('es-ES', {
+                                minimumFractionDigits: 0,
+                                maximumFractionDigits: 2,
+                              })
+                            : ''}
+                        </td>
+                      ))}
+                      <td className="px-4 py-2 text-[13px] tabular-nums font-medium text-zinc-800 dark:text-zinc-200 bg-zinc-50/60 dark:bg-zinc-800/30 border-l border-zinc-200/70 dark:border-zinc-800">
+                        {formatCurrency(row.total)}
+                      </td>
+                    </tr>
 
-                  {/* Expanded Details Rows */}
-                  {isExpanded && row.breakdown.map((detail, dIdx) => (
-                     <tr key={`${rowKey}-detail-${dIdx}`} className="bg-slate-50/50 dark:bg-slate-800/20 hover:bg-slate-100 dark:hover:bg-slate-700/40 transition-colors group">
-                        <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 group-hover:bg-slate-100 dark:group-hover:bg-slate-700/40 px-4 py-1.5 text-left text-xs border-r border-slate-100 dark:border-slate-700 pl-14 text-slate-500 dark:text-slate-400 font-mono italic truncate max-w-[240px] transition-colors" title={detail.originalName}>
-                           {detail.originalName.toLowerCase()}
-                        </td>
-                        {detail.months.map((val, mIdx) => (
-                          <td key={mIdx} className={`px-3 py-1.5 text-xs border-r border-dashed border-gray-100 dark:border-slate-800 ${getCellClass(val, true)}`}>
-                             {val > 0 ? val.toLocaleString('es-ES', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) : ''}
+                    {isExpanded &&
+                      row.breakdown.map((detail, dIdx) => (
+                        <tr
+                          key={`${rowKey}-detail-${dIdx}`}
+                          className="bg-zinc-50/40 dark:bg-zinc-950/30 border-b border-zinc-100/70 dark:border-zinc-800/40"
+                        >
+                          <td
+                            className="sticky left-0 z-10 bg-zinc-50 dark:bg-zinc-900 px-4 py-1.5 text-left text-[11px] border-r border-zinc-100 dark:border-zinc-800 pl-12 text-zinc-500 dark:text-zinc-400 font-mono truncate max-w-[240px]"
+                            title={detail.originalName}
+                          >
+                            {detail.originalName.toLowerCase()}
                           </td>
-                        ))}
-                        <td className="px-4 py-1.5 text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-100/30 dark:bg-slate-800/30 border-l border-gray-200 dark:border-slate-700">
-                          {formatCurrency(detail.total)}
-                        </td>
-                     </tr>
-                  ))}
-                </React.Fragment>
-              );
-            })}
+                          {detail.months.map((val, mIdx) => (
+                            <td
+                              key={mIdx}
+                              className={`px-3 py-1.5 text-[11px] tabular-nums border-r border-dashed border-zinc-100 dark:border-zinc-800/50 ${getCellClass(
+                                val,
+                                true
+                              )}`}
+                            >
+                              {val > 0
+                                ? val.toLocaleString('es-ES', {
+                                    minimumFractionDigits: 0,
+                                    maximumFractionDigits: 2,
+                                  })
+                                : ''}
+                            </td>
+                          ))}
+                          <td className="px-4 py-1.5 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400 bg-zinc-50/40 dark:bg-zinc-900/40 border-l border-zinc-200/60 dark:border-zinc-800">
+                            {formatCurrency(detail.total)}
+                          </td>
+                        </tr>
+                      ))}
+                  </React.Fragment>
+                );
+              })}
           </React.Fragment>
         ))}
       </>
@@ -738,176 +740,230 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({ onError }) => {
   };
 
   return (
-    <div className="space-y-6 fade-in h-full flex flex-col">
-      {/* Premium Indigo Banner */}
-      <div className="bg-indigo-700 rounded-2xl p-8 text-white shadow-xl relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <h2 className="text-3xl font-bold flex items-center gap-3">
-              <Table2 className="w-8 h-8" />
-              Análisis Anual
-            </h2>
-            <p className="mt-2 text-indigo-100 max-w-xl">
-              Matriz completa de ingresos y gastos para {year}. Compara tendencias mensuales y desglosa cada concepto con precisión.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setIsReducedView(!isReducedView)}
-              className="bg-white/10 hover:bg-white/20 backdrop-blur-md text-white px-4 py-2 rounded-xl border border-white/20 shadow-inner flex items-center gap-2 transition-colors"
-              title={isReducedView ? "Ver Vista Detallada" : "Ver Vista Reducida"}
-            >
-              {isReducedView ? <Maximize2 className="w-5 h-5" /> : <Minimize2 className="w-5 h-5" />}
-              <span className="hidden sm:inline">{isReducedView ? "Vista Detallada" : "Vista Reducida"}</span>
-            </button>
-            <button
-              onClick={generatePDF}
-              className="bg-white/10 hover:bg-white/20 backdrop-blur-md text-white px-4 py-2 rounded-xl border border-white/20 shadow-inner flex items-center gap-2 transition-colors"
-              title="Exportar PDF"
-            >
-              <FileDown className="w-5 h-5" />
-              <span className="hidden sm:inline">PDF</span>
-            </button>
-            <div className="bg-white/10 backdrop-blur-md p-2 rounded-xl border border-white/20 shadow-inner">
-              <YearSelector 
-                 selectedYear={year} 
-                 onChange={setYear}
-                 className="min-w-[120px]"
-              />
-            </div>
-          </div>
+    <div className="space-y-6 h-full flex flex-col">
+      {/* Cabecera limpia */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-2 border-b border-zinc-200/80 dark:border-zinc-800/80">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+            Análisis Anual
+          </h1>
+          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+            Matriz completa de ingresos y gastos de {year}
+            {selectedAccountAlias ? ` · ${selectedAccountAlias}` : ''}.
+          </p>
         </div>
-        <div className="absolute right-0 top-0 opacity-10 pointer-events-none transform translate-x-12 -translate-y-12">
-          <BarChart3 className="w-72 h-72" />
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setIsReducedView(!isReducedView)}
+            className="h-9 px-3 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+          >
+            {isReducedView ? (
+              <Maximize2 className="w-3.5 h-3.5 text-zinc-500" />
+            ) : (
+              <Minimize2 className="w-3.5 h-3.5 text-zinc-500" />
+            )}
+            <span className="hidden sm:inline">
+              {isReducedView ? 'Vista detallada' : 'Vista reducida'}
+            </span>
+          </button>
+          <button
+            onClick={generatePDF}
+            className="h-9 px-3 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+          >
+            <FileDown className="w-3.5 h-3.5 text-zinc-500" />
+            <span className="hidden sm:inline">Exportar PDF</span>
+          </button>
+          <AccountSelector
+            selectedAccountId={selectedAccountId}
+            onChange={onAccountChange}
+            cuentas={cuentas}
+          />
+          <YearSelector
+            selectedYear={year}
+            selectedAccountId={selectedAccountId}
+            onChange={setYear}
+          />
         </div>
       </div>
 
-      {/* Main Content Area */}
-      <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-gray-100 dark:border-slate-700 flex-1 overflow-hidden flex flex-col relative">
+      {/* KPIs anuales */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              Ingresos totales ({year})
+            </span>
+            <span className="p-1.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <p className="text-2xl font-semibold tracking-tight tabular-nums text-emerald-600 dark:text-emerald-400 mt-2.5">
+            {loading ? '—' : formatCurrency(data.totalIncomeYear)}
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              Gastos totales ({year})
+            </span>
+            <span className="p-1.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400">
+              <ArrowDownRight className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <p className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-50 mt-2.5">
+            {loading ? '—' : formatCurrency(data.totalExpenseYear)}
+          </p>
+        </div>
+
+        <div className="bg-zinc-900 dark:bg-zinc-900 p-5 rounded-xl border border-zinc-800 text-white">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-400">Balance neto ({year})</span>
+            <span className="p-1.5 rounded-md bg-zinc-800 text-zinc-300">
+              <Wallet className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <p
+            className={`text-2xl font-semibold tracking-tight tabular-nums mt-2.5 ${
+              netYear >= 0 ? 'text-emerald-400' : 'text-rose-400'
+            }`}
+          >
+            {loading ? '—' : formatCurrency(netYear)}
+          </p>
+        </div>
+      </div>
+
+      {/* Matriz anual */}
+      <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex-1 overflow-hidden flex flex-col">
         {loading ? (
-           <div className="p-8 space-y-5 w-full h-full">
-             {/* Header row skeleton */}
-             <div className="h-10 bg-slate-200 dark:bg-slate-700/50 rounded-lg w-full animate-pulse mb-8"></div>
-             {/* Table rows skeleton */}
-             {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-               <div key={i} className="flex gap-4 animate-pulse items-center">
-                 <div className="h-5 bg-slate-100 dark:bg-slate-800 rounded w-1/4"></div>
-                 <div className="h-5 bg-slate-100 dark:bg-slate-800 rounded w-full"></div>
-               </div>
-             ))}
-           </div>
+          <div className="p-8 space-y-4">
+            <div className="h-9 bg-zinc-100 dark:bg-zinc-800 rounded-lg animate-pulse" />
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div key={i} className="h-6 bg-zinc-50 dark:bg-zinc-800/50 rounded animate-pulse" />
+            ))}
+          </div>
         ) : data.income.length === 0 && data.expenses.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center p-16">
-            <div className="p-6 bg-slate-50 dark:bg-slate-900/50 rounded-full mb-6 relative group cursor-default">
-              <div className="absolute inset-0 bg-indigo-100 dark:bg-indigo-900/20 rounded-full scale-0 group-hover:scale-125 transition-transform duration-700 opacity-50"></div>
-              <Table2 className="w-12 h-12 text-slate-300 dark:text-slate-600 relative z-10 transition-transform group-hover:scale-110 duration-500" />
-            </div>
-            <h3 className="text-xl font-bold text-slate-700 dark:text-slate-200">Matriz Vacía</h3>
-            <p className="text-slate-500 text-center max-w-sm mt-3 leading-relaxed">
-              No hay datos financieros registrados para todo el año {year}. 
-              Selecciona otro año o comienza a importar tus movimientos bancarios.
+            <Table2 className="w-10 h-10 text-zinc-300 dark:text-zinc-700 mb-3" />
+            <h3 className="text-base font-semibold text-zinc-800 dark:text-zinc-200">Matriz vacía</h3>
+            <p className="text-sm text-zinc-500 text-center max-w-sm mt-1">
+              No hay movimientos registrados para el año {year}. Selecciona otro año o cambia de cuenta.
             </p>
           </div>
         ) : (
-          <div className="overflow-auto flex-1 custom-scrollbar">
+          <div className="overflow-auto flex-1">
             <table className="w-full text-right border-collapse">
-              <thead className="bg-gray-50 dark:bg-slate-700/50 sticky top-0 z-20">
+              <thead className="bg-zinc-50 dark:bg-zinc-900 sticky top-0 z-20 border-b border-zinc-200 dark:border-zinc-800">
                 <tr>
-                  <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider sticky left-0 z-10 bg-gray-50 dark:bg-slate-800 border-r border-gray-200 dark:border-slate-700 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.1)] min-w-[240px]">
+                  <th className="text-left px-4 py-3 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider sticky left-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-800 min-w-[230px]">
                     {isReducedView ? 'Categoría' : 'Concepto'}
                   </th>
-                  {monthLabels.map(m => (
-                    <th key={m} className="px-3 py-3 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase min-w-[80px]">
+                  {monthLabels.map((m) => (
+                    <th
+                      key={m}
+                      className="px-3 py-3 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase min-w-[78px]"
+                    >
                       {m}
                     </th>
                   ))}
-                  <th className="px-4 py-3 text-xs font-bold text-gray-700 dark:text-gray-200 uppercase min-w-[100px] bg-gray-100 dark:bg-slate-700">
+                  <th className="px-4 py-3 text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 uppercase min-w-[105px] bg-zinc-100/80 dark:bg-zinc-800/80">
                     Total
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
-                
-                {/* --- INCOME SECTION --- */}
-                <tr className="bg-emerald-100/80 dark:bg-emerald-900/40">
-                  <td colSpan={14} className="sticky left-0 z-10 px-4 py-3 text-left font-bold text-emerald-800 dark:text-emerald-100 uppercase tracking-wider border-b border-emerald-200 dark:border-emerald-800 flex items-center gap-2">
-                    <ArrowUpCircle className="w-4 h-4" />
-                    INGRESOS
+              <tbody>
+                <tr className="bg-emerald-500/8 border-b border-zinc-200/70 dark:border-zinc-800">
+                  <td
+                    colSpan={14}
+                    className="sticky left-0 z-10 px-4 py-2 text-left text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider"
+                  >
+                    Ingresos
                   </td>
                 </tr>
                 {data.income.length > 0 ? (
                   <RenderSection groups={data.income} type="income" />
                 ) : (
-                   <tr><td colSpan={14} className="py-4 text-center text-gray-400 text-sm italic">Sin ingresos registrados</td></tr>
+                  <tr>
+                    <td colSpan={14} className="py-4 text-center text-zinc-400 text-xs">
+                      Sin ingresos registrados
+                    </td>
+                  </tr>
                 )}
-                
-                {/* Income Total Summary */}
-                <tr className="bg-emerald-50 dark:bg-emerald-900/10 font-bold border-t border-emerald-200 dark:border-emerald-800">
-                   <td className="sticky left-0 z-10 bg-emerald-50 dark:bg-emerald-900/10 px-4 py-3 text-right text-emerald-800 dark:text-emerald-200 text-sm">
-                      TOTAL INGRESOS
-                   </td>
-                   {data.totalIncomeByMonth.map((val, idx) => (
-                     <td key={idx} className="px-3 py-3 text-xs text-emerald-700 dark:text-emerald-300">
-                        {val > 0 ? formatCurrency(val).replace('€', '') : '-'}
-                     </td>
-                   ))}
-                   <td className="px-4 py-3 text-sm text-emerald-900 dark:text-emerald-100">
-                     {formatCurrency(data.totalIncomeYear)}
-                   </td>
+
+                <tr className="bg-emerald-500/10 font-semibold border-t border-b border-emerald-500/20">
+                  <td className="sticky left-0 z-10 bg-emerald-50 dark:bg-emerald-950/50 px-4 py-2.5 text-left text-emerald-800 dark:text-emerald-300 text-xs uppercase tracking-wider">
+                    Total ingresos
+                  </td>
+                  {data.totalIncomeByMonth.map((val, idx) => (
+                    <td key={idx} className="px-3 py-2.5 text-xs tabular-nums text-emerald-700 dark:text-emerald-300">
+                      {val > 0 ? formatCurrency(val).replace('€', '') : '—'}
+                    </td>
+                  ))}
+                  <td className="px-4 py-2.5 text-[13px] tabular-nums text-emerald-800 dark:text-emerald-200">
+                    {formatCurrency(data.totalIncomeYear)}
+                  </td>
                 </tr>
 
-                {/* Spacer Row */}
-                <tr><td colSpan={14} className="h-8 bg-gray-50/50 dark:bg-slate-900/50"></td></tr>
+                <tr>
+                  <td colSpan={14} className="h-5 bg-zinc-50/70 dark:bg-zinc-950/40" />
+                </tr>
 
-                {/* --- EXPENSE SECTION --- */}
-                <tr className="bg-blue-100/80 dark:bg-blue-900/40">
-                  <td colSpan={14} className="sticky left-0 z-10 px-4 py-3 text-left font-bold text-blue-800 dark:text-blue-100 uppercase tracking-wider border-b border-blue-200 dark:border-blue-800 flex items-center gap-2">
-                    <ArrowDownCircle className="w-4 h-4" />
-                    GASTOS
+                <tr className="bg-rose-500/8 border-b border-zinc-200/70 dark:border-zinc-800">
+                  <td
+                    colSpan={14}
+                    className="sticky left-0 z-10 px-4 py-2 text-left text-[11px] font-semibold text-rose-700 dark:text-rose-400 uppercase tracking-wider"
+                  >
+                    Gastos
                   </td>
                 </tr>
                 {data.expenses.length > 0 ? (
                   <RenderSection groups={data.expenses} type="expense" />
                 ) : (
-                  <tr><td colSpan={14} className="py-4 text-center text-gray-400 text-sm italic">Sin gastos registrados</td></tr>
-                )}
-                
-                {/* Expense Total Summary */}
-                <tr className="bg-blue-50 dark:bg-blue-900/10 font-bold border-t border-blue-200 dark:border-blue-800">
-                   <td className="sticky left-0 z-10 bg-blue-50 dark:bg-blue-900/10 px-4 py-3 text-right text-blue-800 dark:text-blue-200 text-sm">
-                      TOTAL GASTOS
-                   </td>
-                   {data.totalExpenseByMonth.map((val, idx) => (
-                     <td key={idx} className="px-3 py-3 text-xs text-blue-700 dark:text-blue-300">
-                        {val > 0 ? formatCurrency(val).replace('€', '') : '-'}
-                     </td>
-                   ))}
-                   <td className="px-4 py-3 text-sm text-blue-900 dark:text-blue-100">
-                     {formatCurrency(data.totalExpenseYear)}
-                   </td>
-                </tr>
-
-              </tbody>
-              
-              {/* --- NET BALANCE FOOTER --- */}
-              <tfoot className="sticky bottom-0 z-20 bg-gray-800 dark:bg-slate-900 font-bold border-t-2 border-gray-600">
                   <tr>
-                    <td className="sticky left-0 z-10 bg-gray-800 dark:bg-slate-900 px-4 py-3 text-left text-white shadow-[4px_0_8px_-4px_rgba(0,0,0,0.3)] uppercase tracking-wider">
-                      BALANCE NETO
+                    <td colSpan={14} className="py-4 text-center text-zinc-400 text-xs">
+                      Sin gastos registrados
                     </td>
-                     {monthLabels.map((_, idx) => {
-                       const net = data.totalIncomeByMonth[idx] - data.totalExpenseByMonth[idx];
-                       const colorClass = net >= 0 ? 'text-emerald-400' : 'text-rose-400';
-                       return (
-                         <td key={idx} className={`px-3 py-3 text-xs ${colorClass}`}>
-                           {net !== 0 ? formatCurrency(net).replace('€', '') : '-'}
-                         </td>
-                       );
-                     })}
-                     <td className={`px-4 py-3 text-sm ${(data.totalIncomeYear - data.totalExpenseYear) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {formatCurrency(data.totalIncomeYear - data.totalExpenseYear)}
-                     </td>
                   </tr>
+                )}
+
+                <tr className="bg-zinc-100/90 dark:bg-zinc-800/70 font-semibold border-t border-b border-zinc-200 dark:border-zinc-700">
+                  <td className="sticky left-0 z-10 bg-zinc-100 dark:bg-zinc-800 px-4 py-2.5 text-left text-zinc-900 dark:text-zinc-100 text-xs uppercase tracking-wider">
+                    Total gastos
+                  </td>
+                  {data.totalExpenseByMonth.map((val, idx) => (
+                    <td key={idx} className="px-3 py-2.5 text-xs tabular-nums text-zinc-800 dark:text-zinc-200">
+                      {val > 0 ? formatCurrency(val).replace('€', '') : '—'}
+                    </td>
+                  ))}
+                  <td className="px-4 py-2.5 text-[13px] tabular-nums text-zinc-900 dark:text-white">
+                    {formatCurrency(data.totalExpenseYear)}
+                  </td>
+                </tr>
+              </tbody>
+
+              <tfoot className="sticky bottom-0 z-20 bg-zinc-900 font-semibold border-t border-zinc-700">
+                <tr>
+                  <td className="sticky left-0 z-10 bg-zinc-900 px-4 py-3 text-left text-zinc-100 text-xs uppercase tracking-wider">
+                    Balance neto
+                  </td>
+                  {monthLabels.map((_, idx) => {
+                    const net = data.totalIncomeByMonth[idx] - data.totalExpenseByMonth[idx];
+                    const colorClass =
+                      net === 0 ? 'text-zinc-500' : net > 0 ? 'text-emerald-400' : 'text-rose-400';
+                    return (
+                      <td key={idx} className={`px-3 py-3 text-xs tabular-nums ${colorClass}`}>
+                        {net !== 0 ? formatCurrency(net).replace('€', '') : '—'}
+                      </td>
+                    );
+                  })}
+                  <td
+                    className={`px-4 py-3 text-sm tabular-nums ${
+                      netYear >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {formatCurrency(netYear)}
+                  </td>
+                </tr>
               </tfoot>
             </table>
           </div>

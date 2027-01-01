@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { supabase } from '../services/supabase';
-import { Lock, Mail, AlertCircle, Loader2 } from 'lucide-react';
+import { Lock, Mail, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 
 const Auth: React.FC = () => {
   const [isLogin, setIsLogin] = useState(true);
@@ -48,27 +48,39 @@ const Auth: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <h2 className="mt-6 text-center text-3xl font-extrabold text-white">
-          Mis Finanzas Pro
+    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-sm">
+        <div className="flex justify-center mb-5">
+          <img
+            src="/logo.png"
+            alt="FinanzasPro"
+            className="w-12 h-12 object-contain rounded-2xl ring-1 ring-zinc-200 dark:ring-zinc-800 bg-white dark:bg-zinc-900 p-1 shadow-xs"
+          />
+        </div>
+        <h2 className="text-center text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+          FinanzasPro
         </h2>
-        <p className="mt-2 text-center text-sm text-slate-400">
-          {isResetMode ? 'Te enviaremos un enlace para recuperar tu contraseña' : isLogin ? 'Inicia sesión en tu cuenta' : 'Crea una nueva cuenta'}
+        <p className="mt-1.5 text-center text-sm text-zinc-500 dark:text-zinc-400">
+          {isResetMode
+            ? 'Te enviaremos un enlace para recuperar tu contraseña'
+            : isLogin
+            ? 'Inicia sesión para acceder a tus finanzas'
+            : 'Crea una nueva cuenta'}
         </p>
       </div>
 
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-slate-900 py-8 px-4 shadow sm:rounded-lg sm:px-10 border border-slate-800">
-          <form className="space-y-6" onSubmit={handleSubmit}>
+      <div className="mt-7 sm:mx-auto sm:w-full sm:max-w-sm">
+        <div className="bg-white dark:bg-zinc-900 py-7 px-6 shadow-[0_1px_3px_rgba(0,0,0,0.04)] rounded-2xl border border-zinc-200/80 dark:border-zinc-800">
+          <form className="space-y-4" onSubmit={handleSubmit}>
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-slate-300">
-                Correo Electrónico
+              <label
+                htmlFor="email"
+                className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
+              >
+                Correo electrónico
               </label>
-              <div className="mt-1 relative rounded-md shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Mail className="h-5 w-5 text-slate-500" />
-                </div>
+              <div className="relative">
+                <Mail className="h-4 w-4 text-zinc-400 absolute left-3 top-2.5 pointer-events-none" />
                 <input
                   id="email"
                   name="email"
@@ -77,7 +89,7 @@ const Auth: React.FC = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="focus:ring-blue-500 focus:border-blue-500 block w-full pl-10 sm:text-sm border-slate-700 bg-slate-800 text-white rounded-md p-2.5"
+                  className="block w-full pl-9 pr-3 py-2 text-sm border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:focus:ring-zinc-100/10 focus:border-zinc-400 dark:focus:border-zinc-500"
                   placeholder="tu@correo.com"
                 />
               </div>
@@ -85,13 +97,29 @@ const Auth: React.FC = () => {
 
             {!isResetMode && (
               <div>
-                <label htmlFor="password" className="block text-sm font-medium text-slate-300">
-                  Contraseña
-                </label>
-                <div className="mt-1 relative rounded-md shadow-sm">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <Lock className="h-5 w-5 text-slate-500" />
-                  </div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="password"
+                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                  >
+                    Contraseña
+                  </label>
+                  {isLogin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsResetMode(true);
+                        setError(null);
+                        setMessage(null);
+                      }}
+                      className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors"
+                    >
+                      ¿Olvidaste tu contraseña?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="h-4 w-4 text-zinc-400 absolute left-3 top-2.5 pointer-events-none" />
                   <input
                     id="password"
                     name="password"
@@ -100,107 +128,71 @@ const Auth: React.FC = () => {
                     required={!isResetMode}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="focus:ring-blue-500 focus:border-blue-500 block w-full pl-10 sm:text-sm border-slate-700 bg-slate-800 text-white rounded-md p-2.5"
+                    className="block w-full pl-9 pr-3 py-2 text-sm border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:focus:ring-zinc-100/10 focus:border-zinc-400 dark:focus:border-zinc-500"
                     placeholder="••••••••"
                   />
                 </div>
-                {isLogin && (
-                  <div className="mt-2 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsResetMode(true);
-                        setError(null);
-                        setMessage(null);
-                      }}
-                      className="text-sm text-blue-400 hover:text-blue-300 transition-colors"
-                    >
-                      ¿Has olvidado tu contraseña?
-                    </button>
-                  </div>
-                )}
               </div>
             )}
 
             {error && (
-              <div className="rounded-md bg-red-900/50 p-4 border border-red-800">
-                <div className="flex">
-                  <div className="flex-shrink-0">
-                    <AlertCircle className="h-5 w-5 text-red-400" />
-                  </div>
-                  <div className="ml-3">
-                    <h3 className="text-sm font-medium text-red-400">{error}</h3>
-                  </div>
-                </div>
+              <div className="rounded-lg bg-rose-50 dark:bg-rose-950/40 p-3 border border-rose-200 dark:border-rose-900/60 flex items-start gap-2.5">
+                <AlertCircle className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
+                <p className="text-xs text-rose-700 dark:text-rose-300">{error}</p>
               </div>
             )}
 
             {message && (
-              <div className="rounded-md bg-emerald-900/50 p-4 border border-emerald-800">
-                <div className="flex">
-                  <div className="flex-shrink-0">
-                    <AlertCircle className="h-5 w-5 text-emerald-400" />
-                  </div>
-                  <div className="ml-3">
-                    <h3 className="text-sm font-medium text-emerald-400">{message}</h3>
-                  </div>
-                </div>
+              <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/40 p-3 border border-emerald-200 dark:border-emerald-900/60 flex items-start gap-2.5">
+                <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
+                <p className="text-xs text-emerald-700 dark:text-emerald-300">{message}</p>
               </div>
             )}
 
-            <div>
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                {loading ? <Loader2 className="animate-spin h-5 w-5" /> : isResetMode ? 'Enviar correo de recuperación' : isLogin ? 'Entrar' : 'Registrarse'}
-              </button>
-            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full flex justify-center items-center py-2.5 px-4 rounded-lg text-sm font-medium text-white bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-50 transition-colors"
+            >
+              {loading ? (
+                <Loader2 className="animate-spin h-4 w-4" />
+              ) : isResetMode ? (
+                'Enviar enlace'
+              ) : isLogin ? (
+                'Entrar'
+              ) : (
+                'Crear cuenta'
+              )}
+            </button>
           </form>
 
-          <div className="mt-6">
+          <div className="mt-5 pt-5 border-t border-zinc-100 dark:border-zinc-800 text-center">
             {isResetMode ? (
-              <div className="mt-6">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsResetMode(false);
-                    setError(null);
-                    setMessage(null);
-                  }}
-                  className="w-full flex justify-center py-2.5 px-4 border border-slate-700 rounded-md shadow-sm text-sm font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-500 transition-colors"
-                >
-                  Volver al inicio de sesión
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsResetMode(false);
+                  setError(null);
+                  setMessage(null);
+                }}
+                className="text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+              >
+                Volver al inicio de sesión
+              </button>
             ) : (
-              <>
-                <div className="relative">
-                  <div className="absolute inset-0 flex items-center">
-                    <div className="w-full border-t border-slate-700" />
-                  </div>
-                  <div className="relative flex justify-center text-sm">
-                    <span className="px-2 bg-slate-900 text-slate-400">
-                      {isLogin ? '¿No tienes cuenta?' : '¿Ya tienes cuenta?'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="mt-6">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsLogin(!isLogin);
-                      setError(null);
-                      setMessage(null);
-                    }}
-                    className="w-full flex justify-center py-2.5 px-4 border border-slate-700 rounded-md shadow-sm text-sm font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-500 transition-colors"
-                  >
-                    {isLogin ? 'Crear una cuenta nueva' : 'Iniciar sesión'}
-                  </button>
-                </div>
-              </>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLogin(!isLogin);
+                  setError(null);
+                  setMessage(null);
+                }}
+                className="text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+              >
+                {isLogin
+                  ? '¿No tienes cuenta? Regístrate'
+                  : '¿Ya tienes cuenta? Inicia sesión'}
+              </button>
             )}
           </div>
         </div>

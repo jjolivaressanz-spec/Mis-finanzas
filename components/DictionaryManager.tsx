@@ -1,63 +1,94 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../services/supabase';
+import { fetchTodosPaginado } from '../services/movimientos';
 import { DiccionarioItem } from '../types';
-import { BookOpen, Search, Edit3, Trash2, X, Save, Loader2, AlertTriangle, RefreshCw, ListFilter, Plus } from 'lucide-react';
+import {
+  Search,
+  Edit3,
+  Trash2,
+  X,
+  Save,
+  Loader2,
+  AlertTriangle,
+  RefreshCw,
+  Plus,
+} from 'lucide-react';
 
 interface DictionaryManagerProps {
   onNotify: (msg: string, type: 'success' | 'error' | 'info') => void;
 }
 
+interface RuleFormState {
+  id: string | null;
+  patron: string;
+  categoria: string;
+  concepto_reducido: string;
+  es_generica: boolean;
+}
+
+const emptyForm: RuleFormState = {
+  id: null,
+  patron: '',
+  categoria: '',
+  concepto_reducido: '',
+  es_generica: false,
+};
+
 const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
   const [rules, setRules] = useState<DiccionarioItem[]>([]);
   const [allCategories, setAllCategories] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  
-  // Edit State
-  const [editingRule, setEditingRule] = useState<DiccionarioItem | null>(null);
-  const [originalRule, setOriginalRule] = useState<DiccionarioItem | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  
-  // Delete State
-  const [deletingRule, setDeletingRule] = useState<DiccionarioItem | null>(null);
-  
-  // Reprocess State
-  const [isReprocessing, setIsReprocessing] = useState(false);
 
-  // Create State
-  const [isCreating, setIsCreating] = useState(false);
-  const [newRule, setNewRule] = useState({ patron: '', categoria: '', concepto_reducido: '' });
-  const [isCreatingSaving, setIsCreatingSaving] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [originFilter, setOriginFilter] = useState<'' | 'genericas' | 'personalizadas'>('');
+
+  const [formModalOpen, setFormModalOpen] = useState(false);
+  const [form, setForm] = useState<RuleFormState>(emptyForm);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [deletingRule, setDeletingRule] = useState<DiccionarioItem | null>(null);
+  const [isReprocessing, setIsReprocessing] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      // 1. Fetch current rules
-      const { data: rulesData, error: rulesError } = await supabase
-        .from('diccionario_categorias')
-        .select('*')
-        .order('categoria', { ascending: true });
+      const [rulesData, movCatsData] = await Promise.all([
+        fetchTodosPaginado<DiccionarioItem>((from, to) =>
+          supabase
+            .from('diccionario_categorias')
+            .select('id, patron, categoria, concepto_reducido, es_generica, user_id')
+            .order('categoria', { ascending: true })
+            .order('patron', { ascending: true })
+            .range(from, to)
+        ),
+        fetchTodosPaginado<{ categoria: string | null }>((from, to) =>
+          supabase
+            .from('movimientos_bancarios')
+            .select('categoria')
+            .not('categoria', 'is', null)
+            .range(from, to)
+        ),
+      ]);
 
-      if (rulesError) throw rulesError;
-      setRules(rulesData || []);
+      const normalizedRules = rulesData.map((r) => ({
+        ...r,
+        es_generica: Boolean(r.es_generica),
+      }));
+      setRules(normalizedRules);
 
-      // 2. Fetch ALL unique categories currently used in movements for better suggestions
-      const { data: catData, error: catError } = await supabase
-        .from('movimientos_bancarios')
-        .select('categoria')
-        .not('categoria', 'is', null);
+      const catsFromRules = normalizedRules.map((r) => r.categoria).filter(Boolean);
+      const catsFromMovs = movCatsData
+        .map((m) => m.categoria)
+        .filter((c): c is string => Boolean(c));
+      const uniqueCats = Array.from(new Set<string>([...catsFromRules, ...catsFromMovs]))
+        .filter((c) => c !== 'Sin clasificar')
+        .sort((a, b) => a.localeCompare(b, 'es'));
 
-      if (catError) throw catError;
-      
-      const catsFromRules = (rulesData || []).map(r => r.categoria);
-      const catsFromMovs = (catData || []).map(m => m.categoria);
-      const uniqueCats = [...new Set([...catsFromRules, ...catsFromMovs])].filter(c => c !== 'Sin clasificar').sort();
-      
       setAllCategories(uniqueCats);
-
     } catch (err: any) {
-      onNotify('Error al cargar datos del diccionario', 'error');
+      console.error(err);
+      onNotify(err.message || 'Error al cargar datos del diccionario', 'error');
     } finally {
       setLoading(false);
     }
@@ -65,30 +96,134 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
 
   useEffect(() => {
     fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleUpdateRule = async (e: React.FormEvent) => {
+  const ruleCategories = useMemo(
+    () =>
+      Array.from(new Set<string>(rules.map((r) => r.categoria).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b, 'es')
+      ),
+    [rules]
+  );
+
+  const filteredRules = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return rules.filter((r) => {
+      const matchSearch =
+        !q ||
+        r.patron.toLowerCase().includes(q) ||
+        r.categoria.toLowerCase().includes(q) ||
+        (r.concepto_reducido ?? '').toLowerCase().includes(q);
+      const matchCat = !categoryFilter || r.categoria === categoryFilter;
+      const matchOrigin =
+        !originFilter ||
+        (originFilter === 'genericas' && r.es_generica) ||
+        (originFilter === 'personalizadas' && !r.es_generica);
+      return matchSearch && matchCat && matchOrigin;
+    });
+  }, [rules, searchTerm, categoryFilter, originFilter]);
+
+  const suggestedConcepts = useMemo(() => {
+    if (!form.categoria.trim()) return [];
+    const catLower = form.categoria.trim().toLowerCase();
+    return Array.from(
+      new Set<string>(
+        rules
+          .filter((r) => r.categoria.toLowerCase() === catLower)
+          .map((r) => r.concepto_reducido)
+          .filter(Boolean)
+      )
+    ).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [rules, form.categoria]);
+
+  const openCreateModal = () => {
+    setForm(emptyForm);
+    setFormModalOpen(true);
+  };
+
+  const openEditModal = (rule: DiccionarioItem) => {
+    setForm({
+      id: rule.id,
+      patron: rule.patron,
+      categoria: rule.categoria,
+      concepto_reducido: rule.concepto_reducido,
+      es_generica: Boolean(rule.es_generica),
+    });
+    setFormModalOpen(true);
+  };
+
+  const closeFormModal = () => {
+    setFormModalOpen(false);
+    setForm(emptyForm);
+  };
+
+  const handleSaveRule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingRule) return;
+    const patron = form.patron.trim();
+    const categoria = form.categoria.trim();
+    const concepto = form.concepto_reducido.trim() || categoria;
+
+    if (!patron) {
+      onNotify('Escribe un patrón de identificación.', 'error');
+      return;
+    }
+    if (!categoria) {
+      onNotify('Escribe o selecciona una categoría.', 'error');
+      return;
+    }
+    if (patron.includes('%')) {
+      onNotify('El patrón no debe contener el símbolo %.', 'error');
+      return;
+    }
+
+    const duplicate = rules.find(
+      (r) => r.patron.toLowerCase() === patron.toLowerCase() && r.id !== form.id
+    );
+    if (duplicate) {
+      onNotify(`Ya existe una regla para el patrón "${duplicate.patron}".`, 'error');
+      return;
+    }
 
     setIsSaving(true);
     try {
-      const { error } = await supabase
-        .from('diccionario_categorias')
-        .update({
-          categoria: editingRule.categoria,
-          concepto_reducido: editingRule.concepto_reducido
-        })
-        .eq('patron', editingRule.patron);
+      if (form.id) {
+        const { error } = await supabase
+          .from('diccionario_categorias')
+          .update({
+            patron,
+            categoria,
+            concepto_reducido: concepto,
+            es_generica: form.es_generica,
+          })
+          .eq('id', form.id);
 
-      if (error) throw error;
+        if (error) throw error;
+        onNotify('Regla actualizada correctamente', 'success');
+      } else {
+        const { data: userData, error: userError } = await supabase.auth.getUser();
+        if (userError || !userData.user) {
+          throw new Error('No se pudo obtener el usuario autenticado.');
+        }
 
-      onNotify('Regla actualizada correctamente', 'success');
-      setEditingRule(null);
-      setOriginalRule(null);
-      fetchData();
+        const { error } = await supabase.from('diccionario_categorias').insert([
+          {
+            patron,
+            categoria,
+            concepto_reducido: concepto,
+            es_generica: form.es_generica,
+            user_id: userData.user.id,
+          },
+        ]);
+
+        if (error) throw error;
+        onNotify('Regla añadida correctamente', 'success');
+      }
+
+      closeFormModal();
+      await fetchData();
     } catch (err: any) {
-      onNotify(err.message || 'Error al actualizar la regla', 'error');
+      onNotify(err.message || 'Error al guardar la regla', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -96,20 +231,18 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
 
   const handleDeleteRule = async () => {
     if (!deletingRule) return;
-
     try {
       const { error } = await supabase
         .from('diccionario_categorias')
         .delete()
-        .eq('patron', deletingRule.patron);
+        .eq('id', deletingRule.id);
 
       if (error) throw error;
-
       onNotify('Regla eliminada', 'success');
       setDeletingRule(null);
-      fetchData();
+      await fetchData();
     } catch (err: any) {
-      onNotify('Error al eliminar la regla', 'error');
+      onNotify(err.message || 'Error al eliminar la regla', 'error');
     }
   };
 
@@ -118,7 +251,12 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
     try {
       const { error } = await supabase.rpc('reprocesar_todo_diccionario');
       if (error) throw error;
-      onNotify('Sistema reprocesado correctamente. Los movimientos se han actualizado.', 'success');
+      onNotify(
+        `Reglas aplicadas a todos los movimientos (${rules.length} regla${
+          rules.length === 1 ? '' : 's'
+        }).`,
+        'success'
+      );
     } catch (err: any) {
       onNotify(err.message || 'Error al reprocesar el sistema', 'error');
     } finally {
@@ -126,190 +264,178 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
     }
   };
 
-  const handleCreateRule = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newRule.patron || !newRule.categoria || !newRule.concepto_reducido) return;
-
-    setIsCreatingSaving(true);
-    try {
-      // Check if patron already exists
-      const existing = rules.find(r => r.patron.toLowerCase() === newRule.patron.toLowerCase());
-      if (existing) {
-        throw new Error(`Ya existe una regla para el patrón "${newRule.patron}"`);
-      }
-
-      const { data: userData } = await supabase.auth.getUser();
-      
-      const { error } = await supabase
-        .from('diccionario_categorias')
-        .insert([{
-          patron: newRule.patron,
-          categoria: newRule.categoria,
-          concepto_reducido: newRule.concepto_reducido,
-          user_id: userData?.user?.id
-        }]);
-
-      if (error) throw error;
-
-      onNotify('Regla añadida correctamente', 'success');
-      setIsCreating(false);
-      setNewRule({ patron: '', categoria: '', concepto_reducido: '' });
-      fetchData();
-    } catch (err: any) {
-      onNotify(err.message || 'Error al añadir la regla', 'error');
-    } finally {
-      setIsCreatingSaving(false);
-    }
-  };
-
-  const filteredRules = rules.filter(r => 
-    r.patron.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    r.categoria.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    r.concepto_reducido.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
-  // Helper to get concepts based on current editing category
-  const getSuggestedConcepts = () => {
-    if (!editingRule?.categoria) return [];
-    
-    // Filter rules that match the current category being edited
-    const concepts = rules
-      .filter(r => r.categoria.toLowerCase() === editingRule.categoria.toLowerCase())
-      .map(r => r.concepto_reducido);
-      
-    return [...new Set(concepts)].sort();
-  };
-
-  const openEditModal = (rule: DiccionarioItem) => {
-    setOriginalRule(rule);
-    setEditingRule({
-      ...rule,
-      categoria: '', // Clear to facilitate datalist usage
-      concepto_reducido: '' // Clear to facilitate datalist usage
-    });
-  };
-
-  const closeEditModal = () => {
-    setEditingRule(null);
-    setOriginalRule(null);
-  };
+  const hasActiveFilters = Boolean(searchTerm || categoryFilter || originFilter);
 
   return (
-    <div className="space-y-6 fade-in max-w-6xl mx-auto">
-      {/* Header section */}
-      <div className="bg-amber-600 rounded-2xl p-8 text-white shadow-xl relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <h2 className="text-3xl font-bold flex items-center gap-3">
-              <BookOpen className="w-8 h-8" />
-              Gestión del Diccionario
-            </h2>
-            <p className="mt-2 text-amber-100 max-w-xl">
-              Administra las reglas de clasificación automática. Puedes editar patrones, corregir categorías o eliminar reglas obsoletas.
-            </p>
-          </div>
+    <div className="space-y-6">
+      {/* Cabecera limpia */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2 border-b border-zinc-200/80 dark:border-zinc-800/80">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+            Diccionario de Reglas
+          </h1>
+          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+            Edita patrones, ajusta categorías y controla reglas genéricas o por palabra completa.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={handleReprocess}
             disabled={isReprocessing}
-            className="flex items-center gap-2 px-6 py-3 bg-white/10 hover:bg-white/20 backdrop-blur-md rounded-xl font-semibold transition-all border border-white/20 disabled:opacity-50"
+            className="h-9 px-3.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-[13px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
           >
             {isReprocessing ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
-              <RefreshCw className="w-5 h-5" />
+              <RefreshCw className="w-3.5 h-3.5 text-zinc-500" />
             )}
-            Reprocesar Histórico
+            Reprocesar histórico
           </button>
-        </div>
-        <div className="absolute right-0 bottom-0 opacity-10 pointer-events-none transform translate-x-10 translate-y-10">
-          <BookOpen className="w-72 h-72" />
+          <button
+            onClick={openCreateModal}
+            className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            Nueva regla
+          </button>
         </div>
       </div>
 
-      {/* Main Table Container */}
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-gray-100 dark:border-slate-700 overflow-hidden">
+      {/* Main Container */}
+      <div className="bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden">
         {/* Toolbar */}
-        <div className="p-6 border-b border-gray-100 dark:border-slate-700 bg-gray-50/50 dark:bg-slate-800/50 flex flex-col md:flex-row gap-4 items-center justify-between">
-           <div className="flex flex-col md:flex-row gap-4 w-full md:w-auto items-center flex-1">
-             <div className="relative w-full md:w-96">
-                <Search className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
-                <input 
-                  type="text"
-                  placeholder="Buscar por patrón, categoría o concepto..."
-                  className="w-full pl-10 pr-4 py-2 bg-white dark:bg-slate-700 border border-gray-200 dark:border-slate-600 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none text-sm transition-all"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                />
-             </div>
-             <button
-                onClick={() => setIsCreating(true)}
-                className="w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl shadow-sm transition-colors text-sm font-medium"
-             >
-               <Plus className="w-4 h-4" />
-               Nueva Regla
-             </button>
-           </div>
-           <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-2 whitespace-nowrap">
-             <ListFilter className="w-4 h-4" />
-             Mostrando {filteredRules.length} de {rules.length} reglas
-           </div>
+        <div className="px-5 py-3.5 border-b border-zinc-200/70 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+          <div className="flex flex-wrap gap-2.5 items-center flex-1">
+            <div className="relative flex-1 min-w-[200px] max-w-xs">
+              <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-zinc-400" />
+              <input
+                type="text"
+                placeholder="Buscar patrón, categoría o concepto..."
+                className="w-full h-9 pl-8 pr-7 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 text-[13px] text-zinc-900 dark:text-zinc-100"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-2.5 top-2.5 text-zinc-400 hover:text-zinc-600"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="h-9 px-3 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg text-[13px] text-zinc-700 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+            >
+              <option value="">Todas las categorías</option>
+              {ruleCategories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={originFilter}
+              onChange={(e) =>
+                setOriginFilter(e.target.value as '' | 'genericas' | 'personalizadas')
+              }
+              className="h-9 px-3 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg text-[13px] text-zinc-700 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-zinc-900/10"
+            >
+              <option value="">Todos los orígenes</option>
+              <option value="genericas">Genéricas</option>
+              <option value="personalizadas">Personalizadas</option>
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setCategoryFilter('');
+                  setOriginFilter('');
+                }}
+                className="text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 font-medium px-2"
+              >
+                Limpiar
+              </button>
+            )}
+          </div>
+
+          <span className="text-xs text-zinc-400 tabular-nums whitespace-nowrap">
+            {filteredRules.length} de {rules.length} reglas
+          </span>
         </div>
 
-        {/* Rules Table */}
+        {/* Table */}
         <div className="overflow-x-auto">
           {loading ? (
-            <div className="p-20 flex flex-col items-center justify-center text-gray-400">
-               <Loader2 className="w-10 h-10 animate-spin mb-4 text-amber-500" />
-               <p>Cargando reglas y categorías...</p>
+            <div className="p-16 flex flex-col items-center justify-center text-zinc-400">
+              <Loader2 className="w-6 h-6 animate-spin mb-3" />
+              <p className="text-xs">Cargando reglas...</p>
             </div>
           ) : filteredRules.length === 0 ? (
-            <div className="p-20 text-center text-gray-500">
-              <Search className="w-12 h-12 mx-auto mb-4 opacity-20" />
-              <p>No se encontraron reglas con ese criterio.</p>
+            <div className="p-16 text-center text-zinc-400">
+              <Search className="w-8 h-8 mx-auto mb-3 opacity-30" />
+              <p className="text-sm">No se encontraron reglas con ese criterio.</p>
             </div>
           ) : (
             <table className="w-full text-left">
               <thead>
-                <tr className="bg-gray-50 dark:bg-slate-700/50 text-xs uppercase font-bold text-gray-500 dark:text-gray-400">
-                  <th className="px-6 py-4">Patrón de Identificación</th>
-                  <th className="px-6 py-4">Categoría Asignada</th>
-                  <th className="px-6 py-4">Concepto Limpio</th>
-                  <th className="px-6 py-4 text-center">Acciones</th>
+                <tr className="bg-zinc-50/70 dark:bg-zinc-900 border-b border-zinc-200/70 dark:border-zinc-800 text-[11px] uppercase tracking-wider font-medium text-zinc-400 dark:text-zinc-500">
+                  <th className="px-5 py-3">Patrón</th>
+                  <th className="px-5 py-3">Categoría</th>
+                  <th className="px-5 py-3">Concepto limpio</th>
+                  <th className="px-5 py-3 text-right w-24">Acciones</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
-                {filteredRules.map((rule, idx) => (
-                  <tr key={idx} className="hover:bg-gray-50 dark:hover:bg-slate-700/30 transition-colors group">
-                    <td className="px-6 py-4">
-                      <code className="text-sm font-mono text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30 px-2 py-1 rounded">
-                        {rule.patron}
-                      </code>
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+                {filteredRules.map((rule) => (
+                  <tr
+                    key={rule.id}
+                    className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/30 transition-colors group"
+                  >
+                    <td className="px-5 py-3">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <code className="text-xs font-mono text-zinc-900 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded font-medium">
+                          {rule.patron}
+                        </code>
+                        {rule.es_generica && (
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400">
+                            Genérica
+                          </span>
+                        )}
+                      </div>
                     </td>
-                    <td className="px-6 py-4">
-                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    <td className="px-5 py-3">
+                      <span className="text-[13px] font-medium text-zinc-700 dark:text-zinc-300">
                         {rule.categoria}
                       </span>
                     </td>
-                    <td className="px-6 py-4">
-                      <span className="text-sm text-gray-600 dark:text-gray-400 italic">
+                    <td className="px-5 py-3">
+                      <span className="text-[13px] text-zinc-500 dark:text-zinc-400">
                         {rule.concepto_reducido}
                       </span>
                     </td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center justify-center gap-2">
-                        <button 
+                    <td className="px-5 py-3">
+                      <div className="flex items-center justify-end gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
+                        <button
                           onClick={() => openEditModal(rule)}
-                          className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/30 rounded-lg transition-all"
+                          className="p-1.5 text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md transition-colors"
                           title="Editar regla"
                         >
-                          <Edit3 className="w-4 h-4" />
+                          <Edit3 className="w-3.5 h-3.5" />
                         </button>
-                        <button 
+                        <button
                           onClick={() => setDeletingRule(rule)}
-                          className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-all"
+                          className="p-1.5 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-md transition-colors"
                           title="Eliminar regla"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>
@@ -321,180 +447,120 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
         </div>
       </div>
 
-      {/* Create Modal */}
-      {isCreating && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-100 dark:border-slate-700 flex justify-between items-center bg-gray-50 dark:bg-slate-900/50">
-              <h3 className="font-bold text-gray-900 dark:text-white">Nueva Regla</h3>
-              <button 
-                onClick={() => {
-                  setIsCreating(false);
-                  setNewRule({ patron: '', categoria: '', concepto_reducido: '' });
-                }} 
-                className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+      {/* Create / Edit Modal */}
+      {formModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/50 backdrop-blur-xs">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center">
+              <h3 className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
+                {form.id ? 'Editar regla' : 'Nueva regla'}
+              </h3>
+              <button
+                onClick={closeFormModal}
+                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
-            
-            <form onSubmit={handleCreateRule} className="p-6 space-y-4">
+
+            <form onSubmit={handleSaveRule} className="p-6 space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Patrón (Identificador)</label>
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Patrón de identificación
+                </label>
                 <input
                   type="text"
                   required
                   autoFocus
-                  value={newRule.patron}
-                  onChange={(e) => setNewRule({...newRule, patron: e.target.value.toUpperCase()})}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none bg-white dark:bg-slate-700 dark:text-white text-sm font-mono uppercase"
-                  placeholder="Ej: AMAZON"
+                  value={form.patron}
+                  onChange={(e) => setForm({ ...form, patron: e.target.value })}
+                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm font-mono"
+                  placeholder="Ej: REPSOL o MERCADONA"
                 />
-                <p className="text-[10px] text-gray-400 mt-1">Texto único que identifica el movimiento</p>
+                <p className="text-[11px] text-zinc-500 mt-1.5">
+                  {form.es_generica
+                    ? 'Coincide en cualquier parte del texto sin distinguir mayúsculas (ej. "REPSOL" en "REPSOL ESTACION 4521").'
+                    : 'Coincide solo como palabra completa (ej. "APART" no coincide con "APARTAHOTEL"). El patrón más largo tiene prioridad.'}
+                </p>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Categoría</label>
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Categoría
+                </label>
                 <input
                   type="text"
                   required
-                  value={newRule.categoria}
-                  onChange={(e) => setNewRule({...newRule, categoria: e.target.value})}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none bg-white dark:bg-slate-700 dark:text-white text-sm"
-                  list="new-category-list"
-                  placeholder="Escribe o selecciona..."
+                  value={form.categoria}
+                  onChange={(e) => setForm({ ...form, categoria: e.target.value })}
+                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm"
+                  list="dict-category-list"
+                  placeholder="Escribe o selecciona una categoría..."
                 />
-                <datalist id="new-category-list">
-                  {allCategories.map(cat => <option key={cat} value={cat} />)}
-                </datalist>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Concepto Reducido (Nombre Limpio)</label>
-                <input
-                  type="text"
-                  required
-                  value={newRule.concepto_reducido}
-                  onChange={(e) => setNewRule({...newRule, concepto_reducido: e.target.value})}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none bg-white dark:bg-slate-700 dark:text-white text-sm"
-                  placeholder="Ej: Amazon Web Services"
-                  list="new-conceptos-sugeridos"
-                  disabled={!newRule.categoria && !newRule.concepto_reducido}
-                />
-                <datalist id="new-conceptos-sugeridos">
-                  {rules
-                    .filter(r => r.categoria.toLowerCase() === newRule.categoria.toLowerCase())
-                    .map(r => r.concepto_reducido)
-                    .reduce((acc, curr) => acc.includes(curr) ? acc : [...acc, curr], [] as string[])
-                    .sort()
-                    .map((concept, idx) => (
-                      <option key={idx} value={concept} />
-                    ))}
-                </datalist>
-                <p className="text-[10px] text-gray-400 mt-1">Sugeridos según la categoría seleccionada</p>
-              </div>
-
-              <div className="pt-4 flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsCreating(false);
-                    setNewRule({ patron: '', categoria: '', concepto_reducido: '' });
-                  }}
-                  className="flex-1 px-4 py-2 border border-gray-300 dark:border-slate-600 rounded-xl text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors text-sm font-medium"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isCreatingSaving}
-                  className="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl shadow-lg shadow-amber-200 dark:shadow-none transition-all text-sm font-semibold flex items-center justify-center gap-2"
-                >
-                  {isCreatingSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                  Crear Regla
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Modal */}
-      {editingRule && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-100 dark:border-slate-700 flex justify-between items-center bg-gray-50 dark:bg-slate-900/50">
-              <h3 className="font-bold text-gray-900 dark:text-white">Editar Regla</h3>
-              <button onClick={closeEditModal} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            
-            <form onSubmit={handleUpdateRule} className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Patrón (Identificador)</label>
-                <input
-                  type="text"
-                  readOnly
-                  value={editingRule.patron}
-                  className="w-full px-3 py-2 bg-gray-100 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 rounded-lg text-gray-500 text-sm cursor-not-allowed font-mono"
-                />
-                <p className="text-[10px] text-gray-400 mt-1 uppercase font-bold tracking-wider">No se puede cambiar el patrón</p>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Categoría</label>
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  value={editingRule.categoria}
-                  onChange={(e) => setEditingRule({...editingRule, categoria: e.target.value})}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none bg-white dark:bg-slate-700 dark:text-white text-sm"
-                  list="full-category-list"
-                  placeholder={originalRule?.categoria || "Escribe o selecciona..."}
-                />
-                <datalist id="full-category-list">
-                  {allCategories.map(cat => <option key={cat} value={cat} />)}
-                </datalist>
-                <p className="text-[10px] text-gray-400 mt-1">Haz clic para ver sugerencias</p>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Concepto Reducido (Nombre Limpio)</label>
-                <input
-                  type="text"
-                  required
-                  value={editingRule.concepto_reducido}
-                  onChange={(e) => setEditingRule({...editingRule, concepto_reducido: e.target.value})}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none bg-white dark:bg-slate-700 dark:text-white text-sm"
-                  placeholder={originalRule?.concepto_reducido || "Ej: Gasolinera Repsol"}
-                  list="edit-conceptos-sugeridos"
-                  disabled={!editingRule.categoria && !editingRule.concepto_reducido}
-                />
-                <datalist id="edit-conceptos-sugeridos">
-                  {getSuggestedConcepts().map((concept, idx) => (
-                    <option key={idx} value={concept} />
+                <datalist id="dict-category-list">
+                  {allCategories.map((cat) => (
+                    <option key={cat} value={cat} />
                   ))}
                 </datalist>
-                <p className="text-[10px] text-gray-400 mt-1">Sugeridos según la categoría seleccionada</p>
               </div>
 
-              <div className="pt-4 flex gap-3">
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Concepto reducido
+                </label>
+                <input
+                  type="text"
+                  value={form.concepto_reducido}
+                  onChange={(e) => setForm({ ...form, concepto_reducido: e.target.value })}
+                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm"
+                  placeholder="Nombre corto (si se deja vacío, se usará la categoría)"
+                  list="dict-concept-list"
+                />
+                <datalist id="dict-concept-list">
+                  {suggestedConcepts.map((concept) => (
+                    <option key={concept} value={concept} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200/70 dark:border-zinc-800">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.es_generica}
+                    onChange={(e) => setForm({ ...form, es_generica: e.target.checked })}
+                    className="mt-0.5 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-500 w-4 h-4"
+                  />
+                  <div>
+                    <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 block">
+                      Marcar como genérica
+                    </span>
+                    <span className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug block mt-0.5">
+                      Busca el patrón en cualquier parte del texto (úsalo solo con patrones inequívocos como &quot;REPSOL&quot;).
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              <div className="pt-2 flex gap-2.5 justify-end">
                 <button
                   type="button"
-                  onClick={closeEditModal}
-                  className="flex-1 px-4 py-2 border border-gray-300 dark:border-slate-600 rounded-xl text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors text-sm font-medium"
+                  onClick={closeFormModal}
+                  className="h-9 px-4 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl shadow-lg shadow-amber-200 dark:shadow-none transition-all text-sm font-semibold flex items-center justify-center gap-2"
+                  className="h-9 px-4 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                  Guardar Cambios
+                  {isSaving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  {form.id ? 'Guardar cambios' : 'Crear regla'}
                 </button>
               </div>
             </form>
@@ -502,30 +568,31 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
+      {/* Delete Modal */}
       {deletingRule && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-sm w-full p-6 text-center">
-            <div className="w-16 h-16 bg-red-50 dark:bg-red-900/20 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
-              <AlertTriangle className="w-8 h-8" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/50 backdrop-blur-xs">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 max-w-sm w-full p-6 text-center">
+            <div className="w-12 h-12 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-full flex items-center justify-center mx-auto mb-4">
+              <AlertTriangle className="w-6 h-6" />
             </div>
-            <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">¿Eliminar regla?</h3>
-            <p className="text-gray-500 dark:text-gray-400 text-sm mb-6">
-              Estás a punto de eliminar la regla para <span className="font-bold text-gray-700 dark:text-gray-200">"{deletingRule.patron}"</span>. 
-              Esto dejará los movimientos relacionados como "Sin clasificar" tras el reprocesamiento.
+            <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-50 mb-1.5">
+              ¿Eliminar regla?
+            </h3>
+            <p className="text-zinc-500 dark:text-zinc-400 text-xs leading-relaxed mb-5">
+              Se eliminará la regla <strong className="text-zinc-800 dark:text-zinc-200">&quot;{deletingRule.patron}&quot;</strong>. Al reprocesar el histórico, los apuntes sin otra coincidencia volverán a quedar sin clasificar.
             </p>
-            <div className="flex gap-3">
+            <div className="flex gap-2.5">
               <button
                 onClick={() => setDeletingRule(null)}
-                className="flex-1 px-4 py-2 bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-300 rounded-xl font-medium"
+                className="flex-1 h-9 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 rounded-lg text-xs font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800"
               >
-                No, volver
+                Cancelar
               </button>
               <button
                 onClick={handleDeleteRule}
-                className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl font-medium shadow-lg shadow-red-200 dark:shadow-none transition-all"
+                className="flex-1 h-9 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold"
               >
-                Sí, eliminar
+                Eliminar
               </button>
             </div>
           </div>
