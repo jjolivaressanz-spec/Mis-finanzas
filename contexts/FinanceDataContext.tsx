@@ -20,6 +20,8 @@ interface FinanceDataContextType {
   loading: boolean;
   refreshing: boolean;
   error: string | null;
+  compensarDevoluciones: boolean;
+  setCompensarDevoluciones: (val: boolean) => void;
   refreshAll: () => Promise<void>;
   refreshCuentas: () => Promise<void>;
   refreshReglas: () => Promise<void>;
@@ -46,6 +48,8 @@ const FinanceDataContext = createContext<FinanceDataContextType>({
   loading: true,
   refreshing: false,
   error: null,
+  compensarDevoluciones: true,
+  setCompensarDevoluciones: () => {},
   refreshAll: async () => {},
   refreshCuentas: async () => {},
   refreshReglas: async () => {},
@@ -92,6 +96,22 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [compensarDevoluciones, setCompensarDevolucionesState] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('mis_finanzas_compensar_devoluciones');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const setCompensarDevoluciones = useCallback((val: boolean) => {
+    setCompensarDevolucionesState(val);
+    try {
+      localStorage.setItem('mis_finanzas_compensar_devoluciones', String(val));
+    } catch {
+      // ignorar si localStorage no está disponible
+    }
+  }, []);
   const hasLoadedOnce = useRef(false);
 
   const loadSnapshot = useCallback(async (isInitial: boolean) => {
@@ -274,6 +294,8 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       loading,
       refreshing,
       error,
+      compensarDevoluciones,
+      setCompensarDevoluciones,
       refreshAll,
       refreshCuentas,
       refreshReglas,
@@ -290,6 +312,8 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       loading,
       refreshing,
       error,
+      compensarDevoluciones,
+      setCompensarDevoluciones,
       refreshAll,
       refreshCuentas,
       refreshReglas,

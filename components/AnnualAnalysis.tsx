@@ -13,7 +13,15 @@ import {
 } from 'lucide-react';
 import YearSelector from './YearSelector';
 import AccountSelector from './AccountSelector';
+import CompensarToggle from './CompensarToggle';
 import { useFinanceData } from '../contexts/FinanceDataContext';
+import {
+  ZERO_EPS,
+  clasificarFlujo,
+  isZeroAmount,
+  normalizarOrigen,
+  round2,
+} from '../utils/financeNetting';
 
 interface AnnualAnalysisProps {
   selectedAccountId: string | null;
@@ -56,7 +64,7 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
   onAccountChange,
   onError,
 }) => {
-  const { movimientos, cuentas, loading, error } = useFinanceData();
+  const { movimientos, cuentas, loading, error, compensarDevoluciones } = useFinanceData();
   const [year, setYear] = useState(new Date().getFullYear());
   const [isReducedView, setIsReducedView] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
@@ -68,30 +76,38 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
 
   useEffect(() => {
     setExpandedKeys(new Set());
-  }, [year, selectedAccountId]);
+  }, [year, selectedAccountId, compensarDevoluciones]);
 
   const data = useMemo<FinancialData>(() => {
     const raw = movimientos.filter(
       (m) => m.anyo === year && (!selectedAccountId || m.cuenta_id === selectedAccountId)
     );
 
-    const buildMatrix = (rows: typeof raw) => {
+    const incomeItems: Array<{ row: (typeof raw)[number]; aporte: number }> = [];
+    const expenseItems: Array<{ row: (typeof raw)[number]; aporte: number }> = [];
+
+    for (const m of raw) {
+      const { tipo, aporte } = clasificarFlujo(m, compensarDevoluciones);
+      if (tipo === 'income') incomeItems.push({ row: m, aporte });
+      else expenseItems.push({ row: m, aporte });
+    }
+
+    const buildMatrix = (items: Array<{ row: (typeof raw)[number]; aporte: number }>) => {
       const categories: Record<
         string,
         Record<
           string,
           {
             months: number[];
-            breakdownMap: Record<string, number[]>;
+            breakdownMap: Record<string, { label: string; months: number[] }>;
           }
         >
       > = {};
 
-      rows.forEach((row) => {
+      items.forEach(({ row, aporte }) => {
         const cat = row.categoria || 'Sin clasificar';
         const concept = row.concepto_reducido || row.movimiento || 'Varios';
         const monthIdx = (Number(row.mes) || 0) - 1;
-        const amount = Math.abs(Number(row.importe) || 0);
 
         if (monthIdx < 0 || monthIdx > 11) return;
 
@@ -103,13 +119,16 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
           };
         }
 
-        categories[cat][concept].months[monthIdx] += amount;
+        categories[cat][concept].months[monthIdx] += aporte;
 
-        const origin = row.movimiento;
-        if (!categories[cat][concept].breakdownMap[origin]) {
-          categories[cat][concept].breakdownMap[origin] = Array(12).fill(0);
+        const { key: originKey, label: cleanOrigin } = normalizarOrigen(row.movimiento);
+        if (!categories[cat][concept].breakdownMap[originKey]) {
+          categories[cat][concept].breakdownMap[originKey] = {
+            label: cleanOrigin,
+            months: Array(12).fill(0),
+          };
         }
-        categories[cat][concept].breakdownMap[origin][monthIdx] += amount;
+        categories[cat][concept].breakdownMap[originKey].months[monthIdx] += aporte;
       });
 
       return Object.keys(categories)
@@ -117,28 +136,31 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
           const conceptsObj = categories[catName];
           const rowsArr: ConceptRow[] = Object.keys(conceptsObj)
             .map((conceptName) => {
-              const { months, breakdownMap } = conceptsObj[conceptName];
-              const total = months.reduce((a, b) => a + b, 0);
+              const { months: rawMonths, breakdownMap } = conceptsObj[conceptName];
+              const months = rawMonths.map(round2);
+              const total = round2(months.reduce((a, b) => a + b, 0));
 
-              const breakdownKeys = Object.keys(breakdownMap);
-              const hasMultipleOrigins = breakdownKeys.length > 1;
-
-              const breakdown = breakdownKeys
-                .map((origin) => ({
-                  originalName: origin,
-                  months: breakdownMap[origin],
-                  total: breakdownMap[origin].reduce((a, b) => a + b, 0),
-                }))
+              const breakdown = Object.values(breakdownMap)
+                .map((entry) => {
+                  const cleanMonths = entry.months.map(round2);
+                  return {
+                    originalName: entry.label,
+                    months: cleanMonths,
+                    total: round2(cleanMonths.reduce((a, b) => a + b, 0)),
+                  };
+                })
+                .filter((b) => !compensarDevoluciones || !b.months.every(isZeroAmount))
                 .sort((a, b) => b.total - a.total);
 
               return {
                 name: conceptName,
                 months,
                 total,
-                hasMultipleOrigins,
+                hasMultipleOrigins: breakdown.length > 1,
                 breakdown,
               };
             })
+            .filter((r) => !compensarDevoluciones || !r.months.every(isZeroAmount))
             .sort((a, b) => b.total - a.total);
 
           const monthlyTotals = Array(12).fill(0);
@@ -152,15 +174,16 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
           return {
             name: catName,
             rows: rowsArr,
-            monthlyTotals,
-            grandTotal,
+            monthlyTotals: monthlyTotals.map(round2),
+            grandTotal: round2(grandTotal),
           };
         })
+        .filter((g) => g.rows.length > 0)
         .sort((a, b) => b.grandTotal - a.grandTotal);
     };
 
-    const incomeGroups = buildMatrix(raw.filter((r) => r.importe >= 0));
-    const expenseGroups = buildMatrix(raw.filter((r) => r.importe < 0));
+    const incomeGroups = buildMatrix(incomeItems);
+    const expenseGroups = buildMatrix(expenseItems);
 
     const totalIncomeByMonth = Array(12).fill(0);
     let totalIncomeYear = 0;
@@ -179,12 +202,12 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
     return {
       income: incomeGroups,
       expenses: expenseGroups,
-      totalIncomeByMonth,
-      totalIncomeYear,
-      totalExpenseByMonth,
-      totalExpenseYear,
+      totalIncomeByMonth: totalIncomeByMonth.map(round2),
+      totalIncomeYear: round2(totalIncomeYear),
+      totalExpenseByMonth: totalExpenseByMonth.map(round2),
+      totalExpenseYear: round2(totalExpenseYear),
     };
-  }, [movimientos, year, selectedAccountId]);
+  }, [movimientos, year, selectedAccountId, compensarDevoluciones]);
 
   const toggleRow = (type: 'income' | 'expense', category: string, concept: string) => {
     const key = `${type}|${category}|${concept}`;
@@ -315,12 +338,13 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
     const monthInitials = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 
     data.totalIncomeByMonth.forEach((inc, i) => {
-      const exp = data.totalExpenseByMonth[i];
+      const exp = Math.max(0, data.totalExpenseByMonth[i]);
+      const incSafe = Math.max(0, inc);
       const xCenter = plotX + i * barGroupW + barGroupW / 2;
 
-      const incH = (inc / niceMax) * plotH;
+      const incH = (incSafe / niceMax) * plotH;
       doc.setFillColor(colorIncome[0], colorIncome[1], colorIncome[2]);
-      if (inc > 0) doc.rect(xCenter - barW - barSpacing / 2, plotBottom - incH, barW, incH, 'F');
+      if (incSafe > 0) doc.rect(xCenter - barW - barSpacing / 2, plotBottom - incH, barW, incH, 'F');
 
       const expH = (exp / niceMax) * plotH;
       doc.setFillColor(colorExpense[0], colorExpense[1], colorExpense[2]);
@@ -545,8 +569,13 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
 
   const monthLabels = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
-  const getCellClass = (val: number, isSubRow = false) => {
-    if (val === 0) return 'text-zinc-300 dark:text-zinc-700';
+  const getCellClass = (val: number, isSubRow = false, isExpense = false) => {
+    if (isZeroAmount(val)) return 'text-zinc-300 dark:text-zinc-700';
+    if (isExpense && val < -ZERO_EPS) {
+      return isSubRow
+        ? 'text-emerald-600/80 dark:text-emerald-400/80 font-normal'
+        : 'text-emerald-600 dark:text-emerald-400 font-medium';
+    }
     return isSubRow
       ? 'text-zinc-500 dark:text-zinc-400 font-normal'
       : 'text-zinc-700 dark:text-zinc-200 font-medium';
@@ -591,16 +620,22 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                 <td
                   key={idx}
                   className={`px-3 py-2.5 text-xs tabular-nums ${
-                    isReducedView
+                    !isIncome && total < -ZERO_EPS
+                      ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                      : isReducedView
                       ? 'text-zinc-700 dark:text-zinc-300'
                       : `font-semibold ${accentText}`
                   }`}
                 >
-                  {total > 0 ? formatCurrency(total).replace('€', '') : '—'}
+                  {!isZeroAmount(total) ? formatCurrency(total).replace('€', '') : '—'}
                 </td>
               ))}
               <td
-                className={`px-4 py-2.5 text-[13px] tabular-nums font-semibold ${accentText} bg-zinc-100/50 dark:bg-zinc-800/60`}
+                className={`px-4 py-2.5 text-[13px] tabular-nums font-semibold ${
+                  !isIncome && group.grandTotal < -ZERO_EPS
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : accentText
+                } bg-zinc-100/50 dark:bg-zinc-800/60`}
               >
                 {formatCurrency(group.grandTotal)}
               </td>
@@ -653,10 +688,12 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                         <td
                           key={mIdx}
                           className={`px-3 py-2 text-xs tabular-nums border-r border-dashed border-zinc-100 dark:border-zinc-800/60 ${getCellClass(
-                            val
+                            val,
+                            false,
+                            !isIncome
                           )}`}
                         >
-                          {val > 0
+                          {!isZeroAmount(val)
                             ? val.toLocaleString('es-ES', {
                                 minimumFractionDigits: 0,
                                 maximumFractionDigits: 2,
@@ -664,7 +701,13 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                             : ''}
                         </td>
                       ))}
-                      <td className="px-4 py-2 text-[13px] tabular-nums font-medium text-zinc-800 dark:text-zinc-200 bg-zinc-50/60 dark:bg-zinc-800/30 border-l border-zinc-200/70 dark:border-zinc-800">
+                      <td
+                        className={`px-4 py-2 text-[13px] tabular-nums font-medium ${
+                          !isIncome && row.total < -ZERO_EPS
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-zinc-800 dark:text-zinc-200'
+                        } bg-zinc-50/60 dark:bg-zinc-800/30 border-l border-zinc-200/70 dark:border-zinc-800`}
+                      >
                         {formatCurrency(row.total)}
                       </td>
                     </tr>
@@ -686,10 +729,11 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                               key={mIdx}
                               className={`px-3 py-1.5 text-[11px] tabular-nums border-r border-dashed border-zinc-100 dark:border-zinc-800/50 ${getCellClass(
                                 val,
-                                true
+                                true,
+                                !isIncome
                               )}`}
                             >
-                              {val > 0
+                              {!isZeroAmount(val)
                                 ? val.toLocaleString('es-ES', {
                                     minimumFractionDigits: 0,
                                     maximumFractionDigits: 2,
@@ -697,7 +741,13 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                                 : ''}
                             </td>
                           ))}
-                          <td className="px-4 py-1.5 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400 bg-zinc-50/40 dark:bg-zinc-900/40 border-l border-zinc-200/60 dark:border-zinc-800">
+                          <td
+                            className={`px-4 py-1.5 text-[11px] tabular-nums ${
+                              !isIncome && detail.total < -ZERO_EPS
+                                ? 'text-emerald-600/80 dark:text-emerald-400/80'
+                                : 'text-zinc-500 dark:text-zinc-400'
+                            } bg-zinc-50/40 dark:bg-zinc-900/40 border-l border-zinc-200/60 dark:border-zinc-800`}
+                          >
                             {formatCurrency(detail.total)}
                           </td>
                         </tr>
@@ -725,6 +775,7 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <CompensarToggle />
           <button
             onClick={() => setIsReducedView(!isReducedView)}
             className="h-9 px-3 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
@@ -868,7 +919,7 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                   </td>
                   {data.totalIncomeByMonth.map((val, idx) => (
                     <td key={idx} className="px-3 py-2.5 text-xs tabular-nums text-emerald-700 dark:text-emerald-300">
-                      {val > 0 ? formatCurrency(val).replace('€', '') : '—'}
+                      {!isZeroAmount(val) ? formatCurrency(val).replace('€', '') : '—'}
                     </td>
                   ))}
                   <td className="px-4 py-2.5 text-[13px] tabular-nums text-emerald-800 dark:text-emerald-200">
@@ -904,7 +955,7 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                   </td>
                   {data.totalExpenseByMonth.map((val, idx) => (
                     <td key={idx} className="px-3 py-2.5 text-xs tabular-nums text-zinc-800 dark:text-zinc-200">
-                      {val > 0 ? formatCurrency(val).replace('€', '') : '—'}
+                      {!isZeroAmount(val) ? formatCurrency(val).replace('€', '') : '—'}
                     </td>
                   ))}
                   <td className="px-4 py-2.5 text-[13px] tabular-nums text-zinc-900 dark:text-white">

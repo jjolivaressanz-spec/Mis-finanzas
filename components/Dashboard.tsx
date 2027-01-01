@@ -14,7 +14,15 @@ import {
 } from 'lucide-react';
 import PeriodSelector from './PeriodSelector';
 import AccountSelector from './AccountSelector';
+import CompensarToggle from './CompensarToggle';
 import { useFinanceData } from '../contexts/FinanceDataContext';
+import {
+  ZERO_EPS,
+  clasificarFlujo,
+  isZeroAmount,
+  normalizarOrigen,
+  round2,
+} from '../utils/financeNetting';
 
 const COLORS = [
   '#2563eb',
@@ -84,7 +92,13 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
         <td colSpan={4} className="px-5 py-2.5 border-b border-zinc-200/70 dark:border-zinc-800">
           <div className="flex justify-between items-center">
             <span className={`text-xs font-semibold ${accentText}`}>{group.name}</span>
-            <span className={`text-xs font-semibold tabular-nums ${accentText}`}>
+            <span
+              className={`text-xs font-semibold tabular-nums ${
+                !isIncome && group.total < -ZERO_EPS
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : accentText
+              }`}
+            >
               {formatCurrency(group.total)}
             </span>
           </div>
@@ -138,14 +152,20 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
                 </div>
               </td>
               <td className="px-4 py-3 text-right text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
-                {formatPercent(concept.percentage)}
+                {concept.total < -ZERO_EPS ? '—' : formatPercent(concept.percentage)}
               </td>
               <td className="px-4 py-3 text-center">
                 <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
                   {concept.count}
                 </span>
               </td>
-              <td className={`px-5 py-3 text-right text-[13px] tabular-nums font-medium ${amountColor}`}>
+              <td
+                className={`px-5 py-3 text-right text-[13px] tabular-nums font-medium ${
+                  !isIncome && concept.total < -ZERO_EPS
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : amountColor
+                }`}
+              >
                 {formatCurrency(concept.total)}
               </td>
             </tr>
@@ -166,7 +186,13 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
                     <span className="text-[11px] text-zinc-400 tabular-nums">{detail.count}</span>
                   </td>
                   <td className="px-5 py-2 text-right">
-                    <span className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+                    <span
+                      className={`text-xs tabular-nums ${
+                        !isIncome && detail.total < -ZERO_EPS
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
                       {formatCurrency(detail.total)}
                     </span>
                   </td>
@@ -186,7 +212,14 @@ const Dashboard: React.FC<DashboardProps> = ({
   onAccountChange,
   onError,
 }) => {
-  const { movimientos, resumenCuentas, loading, error, getUltimaActualizacion } = useFinanceData();
+  const {
+    movimientos,
+    resumenCuentas,
+    loading,
+    error,
+    compensarDevoluciones,
+    getUltimaActualizacion,
+  } = useFinanceData();
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -196,7 +229,7 @@ const Dashboard: React.FC<DashboardProps> = ({
 
   useEffect(() => {
     setExpandedKeys(new Set());
-  }, [filter, selectedAccountId]);
+  }, [filter, selectedAccountId, compensarDevoluciones]);
 
   const { resumen, gastosCategoria, tableData } = useMemo(() => {
     const rawMovs = movimientos.filter(
@@ -209,61 +242,80 @@ const Dashboard: React.FC<DashboardProps> = ({
     let ingresos = 0;
     let gastos = 0;
     const mapaGastos = new Map<string, number>();
+    const incomeItems: Array<{ row: (typeof rawMovs)[number]; aporte: number }> = [];
+    const expenseItems: Array<{ row: (typeof rawMovs)[number]; aporte: number }> = [];
 
     for (const m of rawMovs) {
-      const imp = Number(m.importe) || 0;
-      if (imp >= 0) {
-        ingresos += imp;
+      const { tipo, aporte } = clasificarFlujo(m, compensarDevoluciones);
+      if (tipo === 'income') {
+        ingresos += aporte;
+        incomeItems.push({ row: m, aporte });
       } else {
-        const absImp = Math.abs(imp);
-        gastos += absImp;
+        gastos += aporte;
+        expenseItems.push({ row: m, aporte });
         const cat = m.categoria || 'Sin clasificar';
-        mapaGastos.set(cat, (mapaGastos.get(cat) ?? 0) + absImp);
+        mapaGastos.set(cat, (mapaGastos.get(cat) ?? 0) + aporte);
       }
     }
+
+    ingresos = round2(ingresos);
+    gastos = round2(gastos);
 
     const resumenCalc: ResumenMensual | null =
       rawMovs.length > 0
         ? {
             ingresos,
             gastos,
-            balance_neto: ingresos - gastos,
+            balance_neto: round2(ingresos - gastos),
             anyo: filter.year,
             mes: filter.month,
           }
         : null;
 
     const catArr: GastoCategoria[] = Array.from(mapaGastos.entries())
-      .map(([categoria, total_gastado]) => ({ categoria, total_gastado }))
+      .map(([categoria, total_gastado]) => ({
+        categoria,
+        total_gastado: round2(total_gastado),
+      }))
+      .filter((c) => c.total_gastado > ZERO_EPS)
       .sort((a, b) => b.total_gastado - a.total_gastado);
 
-    const buildGroups = (filteredRows: typeof rawMovs): CategoryGroup[] => {
+    const buildGroups = (
+      items: Array<{ row: (typeof rawMovs)[number]; aporte: number }>
+    ): CategoryGroup[] => {
       const categories: Record<
         string,
         Record<
           string,
-          { total: number; count: number; breakdown: Record<string, { total: number; count: number }> }
+          {
+            total: number;
+            count: number;
+            breakdown: Record<string, { label: string; total: number; count: number }>;
+          }
         >
       > = {};
 
-      for (const row of filteredRows) {
+      for (const { row, aporte } of items) {
         const cat = row.categoria || 'Sin clasificar';
         const concept = row.concepto_reducido || row.movimiento || 'Varios';
-        const origin = row.movimiento;
-        const amount = Math.abs(Number(row.importe) || 0);
+        const { key: originKey, label: cleanOrigin } = normalizarOrigen(row.movimiento);
 
         if (!categories[cat]) categories[cat] = {};
         if (!categories[cat][concept]) {
           categories[cat][concept] = { total: 0, count: 0, breakdown: {} };
         }
-        categories[cat][concept].total += amount;
+        categories[cat][concept].total += aporte;
         categories[cat][concept].count += 1;
 
-        if (!categories[cat][concept].breakdown[origin]) {
-          categories[cat][concept].breakdown[origin] = { total: 0, count: 0 };
+        if (!categories[cat][concept].breakdown[originKey]) {
+          categories[cat][concept].breakdown[originKey] = {
+            label: cleanOrigin,
+            total: 0,
+            count: 0,
+          };
         }
-        categories[cat][concept].breakdown[origin].total += amount;
-        categories[cat][concept].breakdown[origin].count += 1;
+        categories[cat][concept].breakdown[originKey].total += aporte;
+        categories[cat][concept].breakdown[originKey].count += 1;
       }
 
       return Object.keys(categories)
@@ -272,32 +324,43 @@ const Dashboard: React.FC<DashboardProps> = ({
           const rawConcepts = Object.keys(conceptsObj)
             .map((conName) => {
               const cData = conceptsObj[conName];
-              const details: DetailRow[] = Object.keys(cData.breakdown)
-                .map((origin) => ({
-                  originalName: origin,
-                  count: cData.breakdown[origin].count,
-                  total: cData.breakdown[origin].total,
+              const total = round2(cData.total);
+              const details: DetailRow[] = Object.values(cData.breakdown)
+                .map((entry) => ({
+                  originalName: entry.label,
+                  count: entry.count,
+                  total: round2(entry.total),
                 }))
+                .filter((d) => !compensarDevoluciones || !isZeroAmount(d.total))
                 .sort((a, b) => b.total - a.total);
 
               return {
                 name: conName,
-                total: cData.total,
+                total,
                 count: cData.count,
                 hasMultipleOrigins: details.length > 1,
                 details,
               };
             })
+            .filter((c) => !compensarDevoluciones || !isZeroAmount(c.total))
             .sort((a, b) => b.total - a.total);
 
-          const catTotal = rawConcepts.reduce((sum, c) => sum + c.total, 0);
+          const catTotal = round2(rawConcepts.reduce((sum, c) => sum + c.total, 0));
+          const positiveCatTotal = rawConcepts.reduce(
+            (sum, c) => (c.total > ZERO_EPS ? sum + c.total : sum),
+            0
+          );
           const conceptsArr: ConceptGroup[] = rawConcepts.map((c) => ({
             ...c,
-            percentage: catTotal > 0 ? (c.total / catTotal) * 100 : 0,
+            percentage:
+              positiveCatTotal > ZERO_EPS && c.total > ZERO_EPS
+                ? (c.total / positiveCatTotal) * 100
+                : 0,
           }));
 
           return { name: catName, concepts: conceptsArr, total: catTotal };
         })
+        .filter((g) => g.concepts.length > 0)
         .sort((a, b) => b.total - a.total);
     };
 
@@ -305,11 +368,11 @@ const Dashboard: React.FC<DashboardProps> = ({
       resumen: resumenCalc,
       gastosCategoria: catArr,
       tableData: {
-        income: buildGroups(rawMovs.filter((r) => r.importe >= 0)),
-        expenses: buildGroups(rawMovs.filter((r) => r.importe < 0)),
+        income: buildGroups(incomeItems),
+        expenses: buildGroups(expenseItems),
       },
     };
-  }, [movimientos, filter.year, filter.month, selectedAccountId]);
+  }, [movimientos, filter.year, filter.month, selectedAccountId, compensarDevoluciones]);
 
   const lastUpdate = useMemo(
     () => getUltimaActualizacion(selectedAccountId),
@@ -391,6 +454,7 @@ const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <CompensarToggle />
           <AccountSelector selectedAccountId={selectedAccountId} onChange={onAccountChange} />
           <PeriodSelector
             selectedYear={filter.year}
@@ -434,7 +498,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                 </span>
               </div>
               <p className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-50 mt-3">
-                {formatCurrency(Math.abs(resumen?.gastos || 0))}
+                {formatCurrency(resumen?.gastos || 0)}
               </p>
             </div>
 

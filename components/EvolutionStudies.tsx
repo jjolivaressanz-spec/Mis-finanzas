@@ -13,6 +13,8 @@ import { BarChart3, ArrowUp, ArrowDown, ArrowRight, ChevronDown, Tag } from 'luc
 import { formatCurrency } from '../services/supabase';
 import { useFinanceData } from '../contexts/FinanceDataContext';
 import AccountSelector from './AccountSelector';
+import CompensarToggle from './CompensarToggle';
+import { esCategoriaIngreso, isZeroAmount, round2 } from '../utils/financeNetting';
 
 interface EvolutionStudiesProps {
   selectedAccountId: string | null;
@@ -111,7 +113,12 @@ const EvolutionStudies: React.FC<EvolutionStudiesProps> = ({
   onAccountChange,
   onError,
 }) => {
-  const { movimientos: todosMovimientos, loading, error } = useFinanceData();
+  const {
+    movimientos: todosMovimientos,
+    loading,
+    error,
+    compensarDevoluciones,
+  } = useFinanceData();
   const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<string>('');
 
   useEffect(() => {
@@ -149,12 +156,18 @@ const EvolutionStudies: React.FC<EvolutionStudiesProps> = ({
     const filtrados = movimientos.filter((m) => m.categoria === categoriaSeleccionada);
     const anyosSet = new Set<number>();
     const mapa = new Map<string, Record<number, number>>();
+    const catEsIngreso = esCategoriaIngreso(categoriaSeleccionada);
 
     for (const m of filtrados) {
       if (!m.anyo) continue;
       anyosSet.add(m.anyo);
       const concepto = (m.concepto_reducido || m.movimiento || 'Varios').trim();
-      const val = Math.abs(Number(m.importe) || 0);
+      const imp = Number(m.importe) || 0;
+      const val = compensarDevoluciones
+        ? catEsIngreso
+          ? imp
+          : -imp
+        : Math.abs(imp);
       const actual = mapa.get(concepto) ?? {};
       actual[m.anyo] = (actual[m.anyo] ?? 0) + val;
       mapa.set(concepto, actual);
@@ -163,7 +176,11 @@ const EvolutionStudies: React.FC<EvolutionStudiesProps> = ({
     const anyos = Array.from(anyosSet).sort((a, b) => a - b);
 
     const filasCalc: FilaEvolucion[] = Array.from(mapa.entries())
-      .map(([concepto, totalesPorAnyo]) => {
+      .map(([concepto, rawPorAnyo]) => {
+        const totalesPorAnyo: Record<number, number> = {};
+        for (const [yStr, v] of Object.entries(rawPorAnyo)) {
+          totalesPorAnyo[Number(yStr)] = round2(v);
+        }
         const entries = Object.entries(totalesPorAnyo)
           .map(([y, v]) => [Number(y), v] as [number, number])
           .sort((a, b) => a[0] - b[0]);
@@ -174,16 +191,21 @@ const EvolutionStudies: React.FC<EvolutionStudiesProps> = ({
           const ultimo = entries[entries.length - 1][1];
           if (primero > 0) tendencia = ((ultimo - primero) / primero) * 100;
         }
-        const sumaTotal = entries.reduce((acc, [, v]) => acc + v, 0);
+        const sumaTotal = round2(entries.reduce((acc, [, v]) => acc + v, 0));
         return { concepto, totalesPorAnyo, sumaTotal, tendencia };
       })
+      .filter(
+        (f) =>
+          !compensarDevoluciones ||
+          Object.values(f.totalesPorAnyo).some((v) => !isZeroAmount(v))
+      )
       .sort((a, b) => b.sumaTotal - a.sumaTotal);
 
     const totales: Record<number, number> = {};
     for (const fila of filasCalc) {
       for (const [yStr, val] of Object.entries(fila.totalesPorAnyo)) {
         const y = Number(yStr);
-        totales[y] = (totales[y] ?? 0) + val;
+        totales[y] = round2((totales[y] ?? 0) + val);
       }
     }
 
@@ -191,7 +213,7 @@ const EvolutionStudies: React.FC<EvolutionStudiesProps> = ({
       const point: Record<string, string | number> = { concepto: f.concepto };
       for (const y of anyos) {
         if (f.totalesPorAnyo[y] !== undefined) {
-          point[String(y)] = Math.round(f.totalesPorAnyo[y] * 100) / 100;
+          point[String(y)] = Math.max(0, round2(f.totalesPorAnyo[y]));
         }
       }
       return point;
@@ -211,7 +233,7 @@ const EvolutionStudies: React.FC<EvolutionStudiesProps> = ({
       chartData: chart,
       variacionTotal: varTot,
     };
-  }, [movimientos, categoriaSeleccionada]);
+  }, [movimientos, categoriaSeleccionada, compensarDevoluciones]);
 
   const formatYAxis = (val: number) => {
     if (val >= 1000) return `${Math.round(val / 1000)}k€`;
@@ -231,6 +253,7 @@ const EvolutionStudies: React.FC<EvolutionStudiesProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <CompensarToggle />
           <AccountSelector selectedAccountId={selectedAccountId} onChange={onAccountChange} />
           {categoriasDisponibles.length > 0 && (
             <div className="relative">
