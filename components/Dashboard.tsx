@@ -23,19 +23,9 @@ import {
   normalizarOrigen,
   round2,
 } from '../utils/financeNetting';
+import { CATEGORY_CHART_HEX } from '../utils/chartColors';
 
-const COLORS = [
-  '#2563eb',
-  '#0d9488',
-  '#6366f1',
-  '#d97706',
-  '#e11d48',
-  '#7c3aed',
-  '#0284c7',
-  '#475569',
-  '#059669',
-  '#db2777',
-];
+const COLORS = CATEGORY_CHART_HEX;
 
 interface DashboardProps {
   filter: FilterState;

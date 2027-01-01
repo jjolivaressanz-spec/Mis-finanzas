@@ -22,6 +22,7 @@ import {
   normalizarOrigen,
   round2,
 } from '../utils/financeNetting';
+import { CATEGORY_CHART_RGB } from '../utils/chartColors';
 
 interface AnnualAnalysisProps {
   selectedAccountId: string | null;
@@ -481,18 +482,7 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
       .sort((a, b) => b.total - a.total);
     const totalExpForChart = expenseCategories.reduce((acc, curr) => acc + curr.total, 0) || 1;
 
-    const pieColors = [
-      [37, 99, 235],
-      [13, 148, 136],
-      [99, 102, 241],
-      [217, 119, 6],
-      [225, 29, 72],
-      [124, 58, 237],
-      [2, 132, 199],
-      [71, 85, 105],
-      [5, 150, 105],
-      [219, 39, 119],
-    ];
+    const pieColors = CATEGORY_CHART_RGB;
 
     const nCats = Math.max(1, expenseCategories.length);
     const legendRows = Math.ceil(nCats / 2);
@@ -528,7 +518,9 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
           lines.push([points[i].x - points[i - 1].x, points[i].y - points[i - 1].y]);
         }
         doc.setFillColor(color[0], color[1], color[2]);
-        doc.lines(lines, points[0].x, points[0].y, [1, 1], 'F', true);
+        doc.setDrawColor(255, 255, 255);
+        doc.setLineWidth(0.35);
+        doc.lines(lines, points[0].x, points[0].y, [1, 1], 'FD', true);
       }
 
       const col = Math.floor(index / legendRows);
