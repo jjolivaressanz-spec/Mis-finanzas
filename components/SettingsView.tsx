@@ -412,7 +412,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
             type="button"
             disabled={exporting}
             onClick={handleExport}
-            className="inline-flex items-center gap-2 h-9 px-4 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-medium rounded-lg disabled:opacity-50 transition-colors"
+            className="inline-flex items-center gap-2 h-9 px-4 bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-medium rounded-lg disabled:opacity-50 transition-colors shadow-xs"
           >
             {exporting ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />

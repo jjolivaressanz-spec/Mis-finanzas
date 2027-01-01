@@ -618,7 +618,7 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
             <button
               onClick={handleSaveToDatabase}
               disabled={isSaving}
-              className="h-9 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[13px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="h-9 px-4 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-[13px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 shadow-xs"
             >
               {isSaving ? (
                 <>
@@ -862,7 +862,7 @@ const ImportDashboard: React.FC<ImportDashboardProps> = ({ onNotify }) => {
             </p>
             <button
               type="button"
-              className="h-9 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-medium inline-flex items-center gap-1.5"
+              className="h-9 px-4 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-xs"
             >
               <FileText className="w-3.5 h-3.5" />
               Examinar archivos

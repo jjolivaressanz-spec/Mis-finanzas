@@ -230,7 +230,7 @@ const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
         <button
           type="button"
           onClick={() => setMostrarFormNueva((v) => !v)}
-          className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[13px] font-medium transition-colors shrink-0"
+          className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-[13px] font-medium transition-colors shadow-xs shrink-0"
         >
           <Plus className="w-4 h-4" />
           Añadir cuenta
@@ -278,7 +278,7 @@ const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
               <button
                 type="submit"
                 disabled={guardando}
-                className="w-full md:w-auto h-9 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-sm font-medium disabled:opacity-50 transition-colors"
+                className="w-full md:w-auto h-9 px-4 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-sm font-medium disabled:opacity-50 transition-colors"
               >
                 {guardando ? 'Guardando…' : 'Guardar cuenta'}
               </button>

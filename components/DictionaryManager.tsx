@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../services/supabase';
 import { fetchTodosPaginado } from '../services/movimientos';
 import { DiccionarioItem } from '../types';
+import ComboBox from './ComboBox';
 import {
   Search,
   Edit3,
@@ -293,7 +294,7 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
           </button>
           <button
             onClick={openCreateModal}
-            className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+            className="h-9 px-3.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors shadow-xs"
           >
             <Plus className="w-4 h-4" />
             Nueva regla
@@ -450,8 +451,8 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
       {/* Create / Edit Modal */}
       {formModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/50 backdrop-blur-xs">
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full overflow-hidden">
-            <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full">
+            <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center rounded-t-2xl">
               <h3 className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
                 {form.id ? 'Editar regla' : 'Nueva regla'}
               </h3>
@@ -488,39 +489,37 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
                 <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
                   Categoría
                 </label>
-                <input
-                  type="text"
+                <ComboBox
                   required
                   value={form.categoria}
-                  onChange={(e) => setForm({ ...form, categoria: e.target.value })}
-                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm"
-                  list="dict-category-list"
+                  onChange={(val) => setForm({ ...form, categoria: val })}
+                  options={allCategories}
                   placeholder="Escribe o selecciona una categoría..."
                 />
-                <datalist id="dict-category-list">
-                  {allCategories.map((cat) => (
-                    <option key={cat} value={cat} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
-                  Concepto reducido
-                </label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    Concepto reducido
+                  </label>
+                  {form.categoria.trim() && suggestedConcepts.length > 0 && (
+                    <span className="text-[11px] text-zinc-400">
+                      {suggestedConcepts.length} existente{suggestedConcepts.length === 1 ? '' : 's'} en {form.categoria}
+                    </span>
+                  )}
+                </div>
+                <ComboBox
                   value={form.concepto_reducido}
-                  onChange={(e) => setForm({ ...form, concepto_reducido: e.target.value })}
-                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm"
+                  onChange={(val) => setForm({ ...form, concepto_reducido: val })}
+                  options={suggestedConcepts}
                   placeholder="Nombre corto (si se deja vacío, se usará la categoría)"
-                  list="dict-concept-list"
+                  emptyOptionsText={
+                    form.categoria.trim()
+                      ? `Sin conceptos previos en "${form.categoria}" — escribe uno nuevo.`
+                      : 'Selecciona primero una categoría para ver sus conceptos.'
+                  }
                 />
-                <datalist id="dict-concept-list">
-                  {suggestedConcepts.map((concept) => (
-                    <option key={concept} value={concept} />
-                  ))}
-                </datalist>
               </div>
 
               <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200/70 dark:border-zinc-800">
@@ -553,7 +552,7 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="h-9 px-4 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="h-9 px-4 bg-[#007AFF] hover:bg-[#0066D6] text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {isSaving ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

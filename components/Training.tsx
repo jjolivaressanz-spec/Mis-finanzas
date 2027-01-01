@@ -3,6 +3,7 @@ import { supabase, formatCurrency } from '../services/supabase';
 import { fetchTodosPaginado } from '../services/movimientos';
 import { coincideAlgunaRegla } from '../services/clasificacion';
 import { MovimientoRaw, DiccionarioItem } from '../types';
+import ComboBox from './ComboBox';
 import {
   CheckCircle2,
   Search,
@@ -387,8 +388,8 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
       {/* Classification Modal */}
       {selectedItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/50 backdrop-blur-xs">
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full overflow-hidden">
-            <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center">
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 max-w-lg w-full">
+            <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center rounded-t-2xl">
               <h3 className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
                 Nueva regla de clasificación
               </h3>
@@ -455,49 +456,41 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
                 <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
                   Categoría
                 </label>
-                <input
-                  type="text"
+                <ComboBox
                   required
                   value={formData.categoria}
-                  onChange={(e) => setFormData({ ...formData, categoria: e.target.value })}
-                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm"
+                  onChange={(val) => setFormData({ ...formData, categoria: val })}
+                  options={
+                    uniqueCategories.length > 0
+                      ? uniqueCategories
+                      : ['Alimentación', 'Automóvil', 'Ingresos', 'Ocio', 'Recibos', 'Salud', 'Vivienda']
+                  }
                   placeholder="Selecciona o escribe una categoría..."
-                  list="categorias-sugeridas"
                 />
-                <datalist id="categorias-sugeridas">
-                  {uniqueCategories.length > 0 ? (
-                    uniqueCategories.map((cat) => <option key={cat} value={cat} />)
-                  ) : (
-                    <>
-                      <option value="Alimentación" />
-                      <option value="Vivienda" />
-                      <option value="Recibos" />
-                      <option value="Automóvil" />
-                      <option value="Ocio" />
-                      <option value="Salud" />
-                      <option value="Ingresos" />
-                    </>
-                  )}
-                </datalist>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
-                  Concepto reducido
-                </label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    Concepto reducido
+                  </label>
+                  {formData.categoria.trim() && suggestedConcepts.length > 0 && (
+                    <span className="text-[11px] text-zinc-400">
+                      {suggestedConcepts.length} existente{suggestedConcepts.length === 1 ? '' : 's'} en {formData.categoria}
+                    </span>
+                  )}
+                </div>
+                <ComboBox
                   value={formData.concepto_reducido}
-                  onChange={(e) => setFormData({ ...formData, concepto_reducido: e.target.value })}
-                  className="w-full h-9 px-3 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-900/10 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm"
+                  onChange={(val) => setFormData({ ...formData, concepto_reducido: val })}
+                  options={suggestedConcepts}
                   placeholder="Nombre corto (si está vacío, se usará la categoría)"
-                  list="conceptos-sugeridos"
+                  emptyOptionsText={
+                    formData.categoria.trim()
+                      ? `Sin conceptos previos en "${formData.categoria}" — escribe uno nuevo.`
+                      : 'Selecciona primero una categoría para ver sus conceptos.'
+                  }
                 />
-                <datalist id="conceptos-sugeridos">
-                  {suggestedConcepts.map((concepto) => (
-                    <option key={concepto} value={concepto} />
-                  ))}
-                </datalist>
               </div>
 
               <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200/70 dark:border-zinc-800">
@@ -531,7 +524,7 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="h-9 px-4 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="h-9 px-4 bg-[#007AFF] hover:bg-[#0066D6] text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {isSubmitting ? (
                     <>

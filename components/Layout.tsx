@@ -7,7 +7,7 @@ import {
   Moon,
   Table2,
   BookOpen,
-  Wallet,
+  TrendingUp,
   Upload,
   LogOut,
   BarChart3,
@@ -39,7 +39,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Dashboards',
     items: [
       { id: 'dashboard', label: 'Análisis Mensual', icon: PieChart },
-      { id: 'accounts', label: 'Estado de Cuentas', icon: Wallet },
+      { id: 'accounts', label: 'Estado de Cuentas', icon: TrendingUp },
       { id: 'analysis', label: 'Análisis Anual', icon: Table2 },
       { id: 'evolution', label: 'Estudios de Evolución', icon: BarChart3 },
     ],
@@ -78,10 +78,10 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
   };
 
   const renderNavList = (onSelect?: () => void) => (
-    <nav className="flex-1 px-3 py-4 space-y-6 overflow-y-auto">
+    <nav className="flex-1 px-2.5 py-3.5 space-y-5 overflow-y-auto">
       {NAV_GROUPS.map((group) => (
         <div key={group.title}>
-          <p className="px-2.5 mb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+          <p className="px-2.5 mb-1.5 text-[11px] font-semibold text-zinc-400 dark:text-zinc-500">
             {group.title}
           </p>
           <div className="space-y-0.5">
@@ -96,16 +96,13 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
                   }}
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] transition-colors text-left ${
                     isActive
-                      ? 'bg-zinc-200/75 dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 font-semibold'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50 hover:text-zinc-900 dark:hover:text-zinc-100 font-medium'
+                      ? 'bg-zinc-300/65 dark:bg-zinc-800 text-zinc-950 dark:text-white font-semibold'
+                      : 'text-zinc-800 dark:text-zinc-200 hover:bg-zinc-200/65 dark:hover:bg-zinc-800/50 font-normal'
                   }`}
                 >
                   <item.icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive
-                        ? 'text-zinc-900 dark:text-zinc-100'
-                        : 'text-zinc-400 dark:text-zinc-500'
-                    }`}
+                    strokeWidth={2.1}
+                    className="w-[17px] h-[17px] shrink-0 text-[#007AFF] dark:text-[#0A84FF]"
                   />
                   <span className="truncate">{item.label}</span>
                 </button>
@@ -118,50 +115,48 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
   );
 
   return (
-    <div className="flex h-screen bg-zinc-50 dark:bg-zinc-950 overflow-hidden font-sans">
-      {/* Desktop Sidebar (macOS / Mercury minimal) */}
-      <aside className="hidden md:flex flex-col w-60 bg-white dark:bg-zinc-900/95 border-r border-zinc-200/80 dark:border-zinc-800/90 z-30 shrink-0">
-        <div className="px-4 py-4 border-b border-zinc-200/70 dark:border-zinc-800/80 flex items-center gap-3">
+    <div className="flex h-screen bg-[#f7f8fa] dark:bg-zinc-950 overflow-hidden font-sans">
+      {/* Desktop Sidebar (estilo ContabilidadMac) */}
+      <aside className="hidden md:flex flex-col w-[228px] bg-[#eceef1] dark:bg-zinc-900 border-r border-zinc-200/90 dark:border-zinc-800 z-30 shrink-0">
+        {/* Icono grande centrado como en ContabilidadMac */}
+        <div className="px-7 py-5 border-b border-zinc-300/60 dark:border-zinc-800 flex flex-col items-center justify-center bg-[#e7e9ed]/60 dark:bg-zinc-900">
           <img
-            src="/logo.png"
+            src="/logo.png?v=2"
             alt="FinanzasPro"
-            className="w-9 h-9 object-contain rounded-xl ring-1 ring-zinc-200/80 dark:ring-zinc-700/80 bg-zinc-50 dark:bg-zinc-800 p-0.5"
+            className="w-32 h-32 object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.22)] select-none"
           />
-          <div className="min-w-0">
-            <span className="block text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 leading-tight truncate">
-              FinanzasPro
-            </span>
-            <span className="block text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
-              {user?.email ?? 'Contabilidad personal'}
-            </span>
-          </div>
         </div>
 
         {renderNavList()}
 
-        <div className="p-3 border-t border-zinc-200/70 dark:border-zinc-800/80 space-y-1">
+        <div className="p-3 border-t border-zinc-300/60 dark:border-zinc-800 bg-[#e7e9ed]/50 dark:bg-zinc-900/90 space-y-1">
+          {user?.email && (
+            <p
+              className="px-2.5 pb-1 text-[11px] text-zinc-500 dark:text-zinc-400 truncate"
+              title={user.email}
+            >
+              {user.email}
+            </p>
+          )}
           <button
             onClick={toggleTheme}
-            className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/60 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
+            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors"
           >
-            <span className="flex items-center gap-2.5">
+            <span className="flex items-center gap-2">
               {isDarkMode ? (
-                <Sun className="w-4 h-4 text-zinc-400" />
+                <Sun className="w-3.5 h-3.5 text-amber-500" />
               ) : (
-                <Moon className="w-4 h-4 text-zinc-400" />
+                <Moon className="w-3.5 h-3.5 text-[#007AFF]" />
               )}
               {isDarkMode ? 'Modo claro' : 'Modo oscuro'}
-            </span>
-            <span className="text-[10px] text-zinc-400 uppercase tracking-wider">
-              {isDarkMode ? 'On' : 'Off'}
             </span>
           </button>
 
           <button
             onClick={signOut}
-            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-3.5 h-3.5" />
             <span>Cerrar sesión</span>
           </button>
         </div>
@@ -169,9 +164,9 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
 
       {/* Mobile Header & Drawer */}
       <div className="flex-1 flex flex-col h-full overflow-hidden relative">
-        <header className="md:hidden flex items-center justify-between px-4 py-3 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 z-40">
+        <header className="md:hidden flex items-center justify-between px-4 py-3 bg-[#eceef1] dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 z-40">
           <div className="flex items-center gap-2.5">
-            <img src="/logo.png" alt="FinanzasPro" className="w-8 h-8 object-contain rounded-lg" />
+            <img src="/logo.png?v=2" alt="FinanzasPro" className="w-9 h-9 object-contain" />
             <span className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
               FinanzasPro
             </span>
@@ -179,14 +174,18 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
           <div className="flex items-center gap-1.5">
             <button
               onClick={toggleTheme}
-              className="p-2 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg"
+              className="p-2 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 rounded-lg"
               aria-label="Cambiar tema"
             >
-              {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {isDarkMode ? (
+                <Sun className="w-4 h-4 text-amber-500" />
+              ) : (
+                <Moon className="w-4 h-4 text-[#007AFF]" />
+              )}
             </button>
             <button
               onClick={() => setSidebarOpen(!isSidebarOpen)}
-              className="p-2 text-zinc-600 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800 rounded-lg"
+              className="p-2 text-zinc-700 dark:text-zinc-300 bg-zinc-200/70 dark:bg-zinc-800 rounded-lg"
               aria-label="Menú"
             >
               {isSidebarOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
@@ -200,28 +199,31 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
             onClick={() => setSidebarOpen(false)}
           >
             <div
-              className="absolute top-0 left-0 w-64 h-full bg-white dark:bg-zinc-900 shadow-2xl flex flex-col border-r border-zinc-200 dark:border-zinc-800"
+              className="absolute top-0 left-0 w-64 h-full bg-[#eceef1] dark:bg-zinc-900 shadow-2xl flex flex-col border-r border-zinc-200 dark:border-zinc-800"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="px-4 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
-                <span className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
-                  Navegación
-                </span>
+              <div className="px-5 py-4 border-b border-zinc-300/60 dark:border-zinc-800 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <img src="/logo.png?v=2" alt="FinanzasPro" className="w-10 h-10 object-contain" />
+                  <span className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
+                    FinanzasPro
+                  </span>
+                </div>
                 <button
                   onClick={() => setSidebarOpen(false)}
-                  className="p-1.5 text-zinc-400 hover:text-zinc-600 rounded-lg"
+                  className="p-1.5 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 rounded-lg"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
               {renderNavList(() => setSidebarOpen(false))}
-              <div className="p-3 border-t border-zinc-200 dark:border-zinc-800">
+              <div className="p-3 border-t border-zinc-300/60 dark:border-zinc-800">
                 <button
                   onClick={() => {
                     signOut();
                     setSidebarOpen(false);
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
                 >
                   <LogOut className="w-4 h-4" />
                   <span>Cerrar sesión</span>
