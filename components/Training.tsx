@@ -61,6 +61,7 @@ const Training: React.FC<TrainingProps> = ({ onNotify }) => {
     const pendientes: MovimientoRaw[] = [];
     for (let i = movimientos.length - 1; i >= 0; i--) {
       const mov = movimientos[i];
+      if (mov.clasificacion_manual) continue;
       if (mov.categoria !== 'Sin clasificar' && mov.importe <= 0) continue;
       if (!coincideAlgunaRegla(mov.movimiento, dictionary)) {
         pendientes.push(mov);

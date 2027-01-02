@@ -12,6 +12,7 @@ import {
   LogOut,
   BarChart3,
   Settings,
+  Search,
 } from 'lucide-react';
 import React from 'react';
 import { ViewState } from '../types';
@@ -31,6 +32,7 @@ interface NavGroup {
 interface LayoutProps {
   currentView: ViewState;
   onNavigate: (view: ViewState) => void;
+  onOpenSearch: () => void;
   children: React.ReactNode;
 }
 
@@ -60,7 +62,7 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) => {
+const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, onOpenSearch, children }) => {
   const [isSidebarOpen, setSidebarOpen] = React.useState(false);
   const [isDarkMode, setIsDarkMode] = React.useState(false);
   const { signOut, user } = useAuth();
@@ -127,6 +129,24 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
           />
         </div>
 
+        {/* Buscador rápido global (⌘K) */}
+        <div className="px-2.5 pt-3">
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            className="w-full h-8 px-2.5 rounded-lg bg-white/80 dark:bg-zinc-800/80 hover:bg-white dark:hover:bg-zinc-800 border border-zinc-300/70 dark:border-zinc-700/80 text-zinc-500 dark:text-zinc-400 text-xs flex items-center justify-between gap-2 transition-colors shadow-2xs"
+            title="Buscar en todos los apuntes (⌘K / Ctrl+K)"
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Search className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#0A84FF] shrink-0" />
+              <span className="truncate">Buscar apuntes…</span>
+            </span>
+            <kbd className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-zinc-400 shrink-0">
+              ⌘K
+            </kbd>
+          </button>
+        </div>
+
         {renderNavList()}
 
         <div className="p-3 border-t border-zinc-300/60 dark:border-zinc-800 bg-[#e7e9ed]/50 dark:bg-zinc-900/90 space-y-1">
@@ -172,6 +192,14 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, children }) =>
             </span>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              onClick={onOpenSearch}
+              className="p-2 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 rounded-lg"
+              aria-label="Buscar apuntes"
+              title="Buscar apuntes"
+            >
+              <Search className="w-4 h-4 text-[#007AFF]" />
+            </button>
             <button
               onClick={toggleTheme}
               className="p-2 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 rounded-lg"

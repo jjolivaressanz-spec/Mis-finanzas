@@ -25,6 +25,10 @@ interface FinanceDataContextType {
   refreshAll: () => Promise<void>;
   refreshCuentas: () => Promise<void>;
   refreshReglas: () => Promise<void>;
+  updateMovimientoLocal: (
+    id: string,
+    patch: Partial<Pick<MovimientoRaw, 'categoria' | 'concepto_reducido' | 'nota' | 'clasificacion_manual'>>
+  ) => void;
   getPeriodosDisponibles: (cuentaId: string | null) => PeriodoDisponible[];
   getAnyosDisponibles: (cuentaId: string | null) => number[];
   getUltimaActualizacion: (cuentaId: string | null) => string | null;
@@ -53,6 +57,7 @@ const FinanceDataContext = createContext<FinanceDataContextType>({
   refreshAll: async () => {},
   refreshCuentas: async () => {},
   refreshReglas: async () => {},
+  updateMovimientoLocal: () => {},
   getPeriodosDisponibles: () => [],
   getAnyosDisponibles: () => [],
   getUltimaActualizacion: () => null,
@@ -71,6 +76,8 @@ function normalizeMovimientos(raw: any[]): MovimientoRaw[] {
     saldo: m.saldo !== null && m.saldo !== undefined ? Number(m.saldo) : 0,
     categoria: String(m.categoria ?? 'Sin clasificar'),
     concepto_reducido: m.concepto_reducido ?? null,
+    nota: m.nota ?? null,
+    clasificacion_manual: Boolean(m.clasificacion_manual),
     anyo: Number(m.anyo) || Number(String(m.fecha).slice(0, 4)),
     mes: Number(m.mes) || Number(String(m.fecha).slice(5, 7)),
     cuenta_id: m.cuenta_id ?? null,
@@ -147,7 +154,7 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
           supabase
             .from('movimientos_bancarios')
             .select(
-              'id, fecha, fecha_valor, movimiento, mas_datos, importe, saldo, categoria, concepto_reducido, anyo, mes, cuenta_id'
+              'id, fecha, fecha_valor, movimiento, mas_datos, importe, saldo, categoria, concepto_reducido, nota, clasificacion_manual, anyo, mes, cuenta_id'
             )
             .order('fecha', { ascending: true })
             .order('id', { ascending: true })
@@ -214,6 +221,20 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       console.error('Error actualizando reglas:', err);
     }
   }, [user]);
+
+  const updateMovimientoLocal = useCallback(
+    (
+      id: string,
+      patch: Partial<
+        Pick<MovimientoRaw, 'categoria' | 'concepto_reducido' | 'nota' | 'clasificacion_manual'>
+      >
+    ) => {
+      setMovimientos((prev) =>
+        prev.map((m) => (m.id === id ? { ...m, ...patch } : m))
+      );
+    },
+    []
+  );
 
   const resumenCuentas = useMemo<ResumenCuentas>(() => {
     const movsSaldo = movimientos.map((m) => ({
@@ -299,6 +320,7 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       refreshAll,
       refreshCuentas,
       refreshReglas,
+      updateMovimientoLocal,
       getPeriodosDisponibles,
       getAnyosDisponibles,
       getUltimaActualizacion,
@@ -317,6 +339,7 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       refreshAll,
       refreshCuentas,
       refreshReglas,
+      updateMovimientoLocal,
       getPeriodosDisponibles,
       getAnyosDisponibles,
       getUltimaActualizacion,

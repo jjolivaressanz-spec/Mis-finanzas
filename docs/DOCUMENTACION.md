@@ -75,7 +75,10 @@ flowchart LR
 | `vite.config.ts` | Configuración de Vite y puerto de desarrollo (`3000`). |
 | `tsconfig.json` | Configuración del compilador TypeScript. |
 | `metadata.json` | Metadatos de la aplicación. |
-| `public/app-icon.png` | Icono oficial (copiado de ContabilidadMac, 512×512) usado en barra lateral, móvil y favicon. |
+| `public/app-icon.png` | Icono oficial (copiado de ContabilidadMac, 512×512) usado en barra lateral, móvil, favicon y PWA. |
+| `public/app-icon-192.png` | Versión 192×192 del icono oficial para instalación PWA (Chrome/Edge/Android). |
+| `public/manifest.webmanifest` | Manifiesto Web App (`display: standalone`, iconos y colores) para instalar la web como app nativa. |
+| `public/sw.js` | Service Worker mínimo (passthrough a red sin caché obsoleta) para habilitar la instalación PWA. |
 | `public/logo.png` | Icono previo conservado por compatibilidad. |
 
 ### Contextos (`contexts/`)
@@ -104,6 +107,7 @@ flowchart LR
 | `components/YearSelector.tsx` | Control | Selector de año disponible según la cuenta filtrada. |
 | `components/CompensarToggle.tsx` | Control | Botón interruptor sincronizado para activar/desactivar el neteo contable de devoluciones. |
 | `components/ComboBox.tsx` | Control | Campo desplegable editable con sugerencias filtrables; muestra siempre todas las opciones de la categoría elegida independientemente del texto sugerido inicial. |
+| `components/MovementDrawer.tsx` | Panel lateral | Buscador global (`⌘K`) y *drill-down* de apuntes exactos con edición puntual inline (reclasificación manual protegida, notas personales y restauración automática). |
 
 ### Servicios (`services/`) y Utilidades (`utils/`)
 
@@ -125,6 +129,7 @@ flowchart LR
 | `sql/setup_cuentas.sql` | Creación de la tabla `cuentas`, columna `cuenta_id` en `movimientos_bancarios`, índices y políticas RLS. |
 | `sql/setup_clasificacion.sql` | Migración de `diccionario_categorias` a PK `id` (UUID), columna `es_generica`, siembra de las 13 reglas genéricas de fábrica y funciones SQL de clasificación. |
 | `sql/setup_rendimiento.sql` | Optimización de rendimiento: RLS con `(select auth.uid())`, limpieza de índices redundantes, índice compuesto `(user_id, fecha, id)`, prefiltro C `position(...)` en el clasificador (30× más rápido) y RPC `obtener_snapshot_financiero()`. |
+| `sql/setup_notas_manual.sql` | Columnas `nota` y `clasificacion_manual` en `movimientos_bancarios`, protección en trigger/reprocesado y RPC `reclasificar_movimiento_automatico()`. |
 | `sql/setup_settings.sql` | Tabla legacy `cuenta_ahorro` (sustituida por multi-cuenta `cuentas`). |
 | `scripts/check_rpc.ts`, `check_supabase.ts`, `check_supabase_2.ts`, `pack_project.ts` | Scripts utilitarios internos de diagnóstico y empaquetado. |
 
@@ -143,7 +148,7 @@ flowchart LR
    - Seguridad: RLS activo por usuario.
 
 3. **`public.movimientos_bancarios`**
-   - Columnas principales: `id` (UUID PK), `user_id` (UUID), `cuenta_id` (UUID FK → `cuentas` `ON DELETE SET NULL`), `fecha` (DATE), `fecha_valor` (DATE), `movimiento` (TEXT), `mas_datos` (TEXT), `importe` (NUMERIC), `saldo` (NUMERIC), `categoria` (TEXT), `concepto_reducido` (TEXT), `anyo` (INT), `mes` (INT), `mes_nombre` (TEXT).
+   - Columnas principales: `id` (UUID PK), `user_id` (UUID), `cuenta_id` (UUID FK → `cuentas` `ON DELETE SET NULL`), `fecha` (DATE), `fecha_valor` (DATE), `movimiento` (TEXT), `mas_datos` (TEXT), `importe` (NUMERIC), `saldo` (NUMERIC), `categoria` (TEXT), `concepto_reducido` (TEXT), `nota` (TEXT, opcional), `clasificacion_manual` (BOOLEAN, default `false`), `anyo` (INT), `mes` (INT), `mes_nombre` (TEXT).
    - Índices optimizados:
      - `movimientos_bancarios_user_fecha_id_idx (user_id, fecha ASC, id ASC)` — acelera la RPC de arranque sin ordenación en memoria.
      - `movimientos_bancarios_user_anyo_mes_idx (user_id, anyo, mes)`
@@ -159,7 +164,8 @@ flowchart LR
 | `coincide_regla_diccionario(texto, patron, es_generica)` | `PL/pgSQL IMMUTABLE` | Evalúa si una regla aplica sobre un movimiento usando fast-path en C (`position(lower(patron) in lower(texto)) > 0`) antes del regex de palabra completa `\y`. |
 | `categorizar_movimiento_final()` | Trigger `BEFORE INSERT` | Busca la regla coincidente de mayor longitud (`ORDER BY length(patron) DESC, patron ASC LIMIT 1`). Si no hay coincidencia, asigna `'Ingresos'` si `importe > 0` o `'Sin clasificar'` si `importe <= 0`. |
 | `reprocesar_todo_diccionario()` | RPC `SECURITY INVOKER` | Reevalúa todos los movimientos del usuario contra el diccionario actual; solo escribe filas donde `categoria` o `concepto_reducido` hayan cambiado (`IS DISTINCT FROM`). |
-| `reprocesar_clasificacion()` | RPC `SECURITY INVOKER` | Reevalúa de forma conservadora únicamente los apuntes marcados como `'Sin clasificar'`. |
+| `reprocesar_clasificacion()` | RPC `SECURITY INVOKER` | Reevalúa de forma conservadora únicamente los apuntes marcados como `'Sin clasificar'` (respetando `clasificacion_manual = true`). |
+| `reclasificar_movimiento_automatico(uuid)` | RPC `SECURITY INVOKER` | Quita el bloqueo manual de un apunte concreto y le reaplica el diccionario en <1 ms. |
 
 ---
 
@@ -192,6 +198,14 @@ Disponible como interruptor compartido en **Análisis Mensual**, **Análisis Anu
 ### 4.4 Normalización de desgloses por origen
 En los desgloses expandibles de **Análisis Mensual** y **Análisis Anual**, los apuntes originales del banco se agrupan ignorando diferencias de mayúsculas/minúsculas y espacios duplicados (por ejemplo, `DISNEY PLUS` y `Disney Plus`, o `AMAZON.ES` y `Amazon.es`, se consolidan en una única subfila) sin modificar el texto original guardado en base de datos.
 
+### 4.5 Buscador global (`⌘K`), *drill-down* y reclasificación manual puntual
+- Desde cualquier vista se puede pulsar **`Buscar apuntes… ⌘K`** en la barra lateral (o `⌘K` / `Ctrl+K`) para buscar en todo el histórico por comercio, concepto, categoría, nota personal o importe, con filtros por categoría, tipo, cuenta, fechas y apuntes anotados/manuales.
+- Haciendo clic en cualquier categoría, concepto, subfila o celda de mes en **Análisis Mensual** y **Análisis Anual** se abre el mismo panel deslizable (`MovementDrawer`) filtrado a los apuntes exactos de esa cifra.
+- Cada apunte del panel puede **editarse inline** para añadirle una **nota personal** o **reclasificar manualmente** su categoría/concepto sin crear una regla permanente en el diccionario. Los apuntes reclasificados manualmente se marcan con `clasificacion_manual = true` (badge `Manual`), quedan protegidos ante futuros reprocesados del diccionario y se conservan en los backups JSON; además pueden revertirse en cualquier momento con **Volver a automático**.
+
+### 4.6 Aplicación instalable (PWA)
+Configurada con `public/manifest.webmanifest`, iconos `192×192` y `512×512` y Service Worker mínimo (`public/sw.js`), permitiendo instalar **FinanzasPro** en macOS, Windows, iOS o Android a pantalla completa como app independiente.
+
 ---
 
 ## 5. Guía funcional de cada Dashboard y vista
@@ -214,7 +228,7 @@ La aplicación se organiza en una barra lateral de 3 secciones (`Dashboards`, `C
 1. **4 Tarjetas KPI**:
    - **Ingresos**: total de ingresos del mes (verde).
    - **Gastos**: total de gastos del mes (netos si la compensación está activa).
-   - **Balance neto**: `Ingresos − Gastos` del mes (verde si positivo, rojo si negativo).
+   - **Balance neto**: `Ingresos − Gastos` del mes (verde si positivo, rojo si negativo) junto con la etiqueta de **tasa de ahorro/déficit (%)**.
    - **Patrimonio** *(o **Saldo · {Alias}** al filtrar por cuenta)*: tarjeta azul suave destacando el saldo bancario actual consolidado.
 2. **Distribución de gastos por categoría**:
    - Gráfico **Donut** (Recharts) con paleta de 16 colores de alto contraste y tooltip interactivo.
@@ -262,10 +276,12 @@ La aplicación se organiza en una barra lateral de 3 secciones (`Dashboards`, `C
 - **Selector de cuenta** y **Selector de año**.
 
 **Bloques de la pantalla**:
-1. **4 Tarjetas KPI** (unificadas con el Análisis Mensual): **Ingresos ({año})**, **Gastos ({año})**, **Balance neto ({año})** y **Patrimonio** *(tarjeta azul suave)*.
+1. **4 Tarjetas KPI** (unificadas con el Análisis Mensual): **Ingresos ({año})**, **Gastos ({año})**, **Balance neto ({año})** (con **tasa de ahorro/déficit %**) y **Patrimonio** *(tarjeta azul suave)*.
 2. **Matriz anual interactiva** (con primera columna fija al hacer scroll horizontal, cabecera fija y pie fijo):
    - Bloque **Ingresos** + fila resumen `Total ingresos`.
    - Bloque **Gastos** + fila resumen `Total gastos`.
+   - Columna adaptable **`Media/m`**: visible automáticamente en monitores grandes (`>= 1536px`, `2xl`) calculada sobre los meses reales con actividad del año, y oculta en portátiles para no añadir scroll horizontal (disponible como tooltip al pasar sobre cualquier celda `Total`).
+   - Clic en cualquier celda de mes o `Total` abre el panel de *drill-down* con los apuntes exactos.
    - Pie fijo oscuro **Balance neto** mes a mes y total anual (verde positivo / rojo negativo).
    - **3 niveles de detalle**: Categoría → Concepto reducido → Desglose por origen bancario normalizado (desplegable al hacer clic en los conceptos con múltiples orígenes; en `Sin clasificar` no se duplica subnivel).
    - Las celdas con reembolso neto mensual en gastos se destacan en verde con signo negativo.

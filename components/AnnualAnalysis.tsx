@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { formatCurrency } from '../services/supabase';
+import { formatCurrency, getMonthName } from '../services/supabase';
 import {
   ChevronRight,
   ChevronDown,
@@ -15,6 +15,7 @@ import {
 import YearSelector from './YearSelector';
 import AccountSelector from './AccountSelector';
 import CompensarToggle from './CompensarToggle';
+import { MovementDrawerFilter } from './MovementDrawer';
 import { useFinanceData } from '../contexts/FinanceDataContext';
 import {
   ZERO_EPS,
@@ -28,10 +29,12 @@ import { CATEGORY_CHART_RGB } from '../utils/chartColors';
 interface AnnualAnalysisProps {
   selectedAccountId: string | null;
   onAccountChange: (accountId: string | null) => void;
+  onInspectMovements: (filter: MovementDrawerFilter) => void;
   onError: (msg: string) => void;
 }
 
 interface BreakdownRow {
+  originKey: string;
   originalName: string;
   months: number[];
   total: number;
@@ -59,11 +62,13 @@ interface FinancialData {
   totalIncomeYear: number;
   totalExpenseByMonth: number[];
   totalExpenseYear: number;
+  mesesParaMedia: number;
 }
 
 const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
   selectedAccountId,
   onAccountChange,
+  onInspectMovements,
   onError,
 }) => {
   const { movimientos, cuentas, resumenCuentas, loading, error, compensarDevoluciones } =
@@ -88,12 +93,20 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
 
     const incomeItems: Array<{ row: (typeof raw)[number]; aporte: number }> = [];
     const expenseItems: Array<{ row: (typeof raw)[number]; aporte: number }> = [];
+    let minMonth = 13;
+    let maxMonth = 0;
 
     for (const m of raw) {
+      const mesNum = Number(m.mes) || 0;
+      if (mesNum >= 1 && mesNum <= 12) {
+        if (mesNum < minMonth) minMonth = mesNum;
+        if (mesNum > maxMonth) maxMonth = mesNum;
+      }
       const { tipo, aporte } = clasificarFlujo(m, compensarDevoluciones);
       if (tipo === 'income') incomeItems.push({ row: m, aporte });
       else expenseItems.push({ row: m, aporte });
     }
+    const mesesParaMedia = minMonth <= maxMonth ? maxMonth - minMonth + 1 : 12;
 
     const buildMatrix = (items: Array<{ row: (typeof raw)[number]; aporte: number }>) => {
       const categories: Record<
@@ -143,10 +156,11 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
               const months = rawMonths.map(round2);
               const total = round2(months.reduce((a, b) => a + b, 0));
 
-              const breakdown = Object.values(breakdownMap)
-                .map((entry) => {
+              const breakdown = Object.entries(breakdownMap)
+                .map(([originKey, entry]) => {
                   const cleanMonths = entry.months.map(round2);
                   return {
+                    originKey,
                     originalName: entry.label,
                     months: cleanMonths,
                     total: round2(cleanMonths.reduce((a, b) => a + b, 0)),
@@ -209,6 +223,7 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
       totalIncomeYear: round2(totalIncomeYear),
       totalExpenseByMonth: totalExpenseByMonth.map(round2),
       totalExpenseYear: round2(totalExpenseYear),
+      mesesParaMedia,
     };
   }, [movimientos, year, selectedAccountId, compensarDevoluciones]);
 
@@ -590,6 +605,48 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
   };
 
   const netYear = data.totalIncomeYear - data.totalExpenseYear;
+  const savingsRateYear =
+    data.totalIncomeYear > ZERO_EPS ? (netYear / data.totalIncomeYear) * 100 : null;
+  const avgDivisor = data.mesesParaMedia || 12;
+
+  const formatAvg = (total: number) =>
+    formatCurrency(round2(total / avgDivisor)).replace('€', '').trim();
+
+  const inspectAnnual = (opts: {
+    flowType?: 'income' | 'expense';
+    category?: string;
+    concept?: string;
+    originKey?: string;
+    originLabel?: string;
+    month?: number;
+  }) => {
+    const periodLabel = opts.month
+      ? `${getMonthName(opts.month).charAt(0).toUpperCase() + getMonthName(opts.month).slice(1)} ${year}`
+      : `Año ${year}`;
+    const title = opts.originLabel
+      ? opts.originLabel
+      : opts.concept
+      ? `${opts.category} · ${opts.concept}`
+      : opts.category ??
+        (opts.flowType === 'income'
+          ? 'Ingresos'
+          : opts.flowType === 'expense'
+          ? 'Gastos'
+          : 'Movimientos');
+    onInspectMovements({
+      mode: 'drilldown',
+      title,
+      subtitle: selectedAccountAlias ? `${periodLabel} · ${selectedAccountAlias}` : periodLabel,
+      accountId: selectedAccountId,
+      year,
+      month: opts.month,
+      category: opts.category,
+      concept: opts.concept,
+      originKey: opts.originKey,
+      flowType: opts.flowType,
+      compensarDevoluciones,
+    });
+  };
 
   const RenderSection = ({
     groups,
@@ -616,7 +673,9 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
               }
             >
               <td
-                className={`sticky left-0 z-10 ${
+                onClick={() => inspectAnnual({ flowType: type, category: group.name })}
+                title={`Ver apuntes de ${group.name} (${year})`}
+                className={`sticky left-0 z-10 cursor-pointer hover:text-[#007AFF] dark:hover:text-[#4DA3FF] transition-colors ${
                   isReducedView
                     ? 'bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 font-medium'
                     : `bg-zinc-50 dark:bg-zinc-800/90 font-semibold ${accentText}`
@@ -624,22 +683,43 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
               >
                 {group.name}
               </td>
-              {group.monthlyTotals.map((total, idx) => (
-                <td
-                  key={idx}
-                  className={`px-3 py-2.5 text-xs tabular-nums ${
-                    !isIncome && total < -ZERO_EPS
-                      ? 'font-semibold text-emerald-600 dark:text-emerald-400'
-                      : isReducedView
-                      ? 'text-zinc-700 dark:text-zinc-300'
-                      : `font-semibold ${accentText}`
-                  }`}
-                >
-                  {!isZeroAmount(total) ? formatCurrency(total).replace('€', '') : '—'}
-                </td>
-              ))}
+              {group.monthlyTotals.map((total, idx) => {
+                const hasVal = !isZeroAmount(total);
+                return (
+                  <td
+                    key={idx}
+                    onClick={() =>
+                      hasVal && inspectAnnual({ flowType: type, category: group.name, month: idx + 1 })
+                    }
+                    title={hasVal ? `Ver apuntes de ${group.name} en ${monthLabels[idx]} ${year}` : undefined}
+                    className={`px-3 py-2.5 text-xs tabular-nums ${
+                      hasVal ? 'cursor-pointer hover:bg-[#007AFF]/10 transition-colors' : ''
+                    } ${
+                      !isIncome && total < -ZERO_EPS
+                        ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                        : isReducedView
+                        ? 'text-zinc-700 dark:text-zinc-300'
+                        : `font-semibold ${accentText}`
+                    }`}
+                  >
+                    {hasVal ? formatCurrency(total).replace('€', '') : '—'}
+                  </td>
+                );
+              })}
               <td
-                className={`px-4 py-2.5 text-[13px] tabular-nums font-semibold ${
+                className={`hidden 2xl:table-cell px-3 py-2.5 text-xs tabular-nums border-l border-zinc-200/60 dark:border-zinc-800 ${
+                  !isIncome && group.grandTotal < -ZERO_EPS
+                    ? 'text-emerald-600/80 dark:text-emerald-400/80'
+                    : 'text-zinc-500 dark:text-zinc-400'
+                } bg-zinc-50/60 dark:bg-zinc-900/40`}
+                title={`Media sobre ${avgDivisor} meses`}
+              >
+                {formatAvg(group.grandTotal)}
+              </td>
+              <td
+                onClick={() => inspectAnnual({ flowType: type, category: group.name })}
+                title={`Media mensual: ${formatCurrency(round2(group.grandTotal / avgDivisor))}/mes · Clic para ver apuntes`}
+                className={`px-4 py-2.5 text-[13px] tabular-nums font-semibold cursor-pointer hover:bg-[#007AFF]/10 transition-colors ${
                   !isIncome && group.grandTotal < -ZERO_EPS
                     ? 'text-emerald-600 dark:text-emerald-400'
                     : accentText
@@ -665,10 +745,21 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                     >
                       <td className="sticky left-0 z-10 bg-white dark:bg-zinc-900 px-4 py-2 text-left text-[13px] border-r border-zinc-100 dark:border-zinc-800 pl-7">
                         <div
-                          className={`flex items-center gap-2 select-none ${
-                            showDropdown ? 'cursor-pointer' : ''
-                          }`}
-                          onClick={() => showDropdown && toggleRow(type, group.name, row.name)}
+                          className="flex items-center gap-2 select-none cursor-pointer group"
+                          onClick={() =>
+                            showDropdown
+                              ? toggleRow(type, group.name, row.name)
+                              : inspectAnnual({
+                                  flowType: type,
+                                  category: group.name,
+                                  concept: row.name,
+                                })
+                          }
+                          title={
+                            showDropdown
+                              ? 'Expandir orígenes del concepto'
+                              : `Ver apuntes de ${row.name} (${year})`
+                          }
                         >
                           {showDropdown ? (
                             <span className="text-zinc-400">
@@ -682,35 +773,68 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                             <span className="w-3" />
                           )}
                           <span
-                            className={
+                            className={`group-hover:text-[#007AFF] dark:group-hover:text-[#4DA3FF] transition-colors ${
                               isExpanded
                                 ? 'font-semibold text-zinc-900 dark:text-white'
                                 : 'text-zinc-600 dark:text-zinc-300'
-                            }
+                            }`}
                           >
                             {row.name}
                           </span>
                         </div>
                       </td>
-                      {row.months.map((val, mIdx) => (
-                        <td
-                          key={mIdx}
-                          className={`px-3 py-2 text-xs tabular-nums border-r border-dashed border-zinc-100 dark:border-zinc-800/60 ${getCellClass(
-                            val,
-                            false,
-                            !isIncome
-                          )}`}
-                        >
-                          {!isZeroAmount(val)
-                            ? val.toLocaleString('es-ES', {
-                                minimumFractionDigits: 0,
-                                maximumFractionDigits: 2,
+                      {row.months.map((val, mIdx) => {
+                        const hasVal = !isZeroAmount(val);
+                        return (
+                          <td
+                            key={mIdx}
+                            onClick={() =>
+                              hasVal &&
+                              inspectAnnual({
+                                flowType: type,
+                                category: group.name,
+                                concept: row.name,
+                                month: mIdx + 1,
                               })
-                            : ''}
-                        </td>
-                      ))}
+                            }
+                            title={
+                              hasVal
+                                ? `Ver apuntes de ${row.name} en ${monthLabels[mIdx]} ${year}`
+                                : undefined
+                            }
+                            className={`px-3 py-2 text-xs tabular-nums border-r border-dashed border-zinc-100 dark:border-zinc-800/60 ${
+                              hasVal ? 'cursor-pointer hover:bg-[#007AFF]/10 transition-colors' : ''
+                            } ${getCellClass(val, false, !isIncome)}`}
+                          >
+                            {hasVal
+                              ? val.toLocaleString('es-ES', {
+                                  minimumFractionDigits: 0,
+                                  maximumFractionDigits: 2,
+                                })
+                              : ''}
+                          </td>
+                        );
+                      })}
                       <td
-                        className={`px-4 py-2 text-[13px] tabular-nums font-medium ${
+                        className={`hidden 2xl:table-cell px-3 py-2 text-xs tabular-nums border-l border-zinc-200/60 dark:border-zinc-800 ${
+                          !isIncome && row.total < -ZERO_EPS
+                            ? 'text-emerald-600/80 dark:text-emerald-400/80'
+                            : 'text-zinc-400 dark:text-zinc-500'
+                        }`}
+                        title={`Media sobre ${avgDivisor} meses`}
+                      >
+                        {formatAvg(row.total)}
+                      </td>
+                      <td
+                        onClick={() =>
+                          inspectAnnual({
+                            flowType: type,
+                            category: group.name,
+                            concept: row.name,
+                          })
+                        }
+                        title={`Media mensual: ${formatCurrency(round2(row.total / avgDivisor))}/mes · Clic para ver apuntes`}
+                        className={`px-4 py-2 text-[13px] tabular-nums font-medium cursor-pointer hover:bg-[#007AFF]/10 transition-colors ${
                           !isIncome && row.total < -ZERO_EPS
                             ? 'text-emerald-600 dark:text-emerald-400'
                             : 'text-zinc-800 dark:text-zinc-200'
@@ -727,30 +851,69 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                           className="bg-zinc-50/40 dark:bg-zinc-950/30 border-b border-zinc-100/70 dark:border-zinc-800/40"
                         >
                           <td
-                            className="sticky left-0 z-10 bg-zinc-50 dark:bg-zinc-900 px-4 py-1.5 text-left text-[11px] border-r border-zinc-100 dark:border-zinc-800 pl-12 text-zinc-500 dark:text-zinc-400 font-mono truncate max-w-[240px]"
-                            title={detail.originalName}
+                            onClick={() =>
+                              inspectAnnual({
+                                flowType: type,
+                                category: group.name,
+                                concept: row.name,
+                                originKey: detail.originKey,
+                                originLabel: detail.originalName,
+                              })
+                            }
+                            className="sticky left-0 z-10 bg-zinc-50 dark:bg-zinc-900 px-4 py-1.5 text-left text-[11px] border-r border-zinc-100 dark:border-zinc-800 pl-12 text-zinc-500 hover:text-[#007AFF] dark:text-zinc-400 dark:hover:text-[#4DA3FF] font-mono truncate max-w-[240px] cursor-pointer transition-colors"
+                            title={`${detail.originalName} · Clic para ver apuntes`}
                           >
                             {detail.originalName.toLowerCase()}
                           </td>
-                          {detail.months.map((val, mIdx) => (
-                            <td
-                              key={mIdx}
-                              className={`px-3 py-1.5 text-[11px] tabular-nums border-r border-dashed border-zinc-100 dark:border-zinc-800/50 ${getCellClass(
-                                val,
-                                true,
-                                !isIncome
-                              )}`}
-                            >
-                              {!isZeroAmount(val)
-                                ? val.toLocaleString('es-ES', {
-                                    minimumFractionDigits: 0,
-                                    maximumFractionDigits: 2,
+                          {detail.months.map((val, mIdx) => {
+                            const hasVal = !isZeroAmount(val);
+                            return (
+                              <td
+                                key={mIdx}
+                                onClick={() =>
+                                  hasVal &&
+                                  inspectAnnual({
+                                    flowType: type,
+                                    category: group.name,
+                                    concept: row.name,
+                                    originKey: detail.originKey,
+                                    originLabel: detail.originalName,
+                                    month: mIdx + 1,
                                   })
-                                : ''}
-                            </td>
-                          ))}
+                                }
+                                title={
+                                  hasVal
+                                    ? `Ver apuntes de "${detail.originalName}" en ${monthLabels[mIdx]} ${year}`
+                                    : undefined
+                                }
+                                className={`px-3 py-1.5 text-[11px] tabular-nums border-r border-dashed border-zinc-100 dark:border-zinc-800/50 ${
+                                  hasVal ? 'cursor-pointer hover:bg-[#007AFF]/10 transition-colors' : ''
+                                } ${getCellClass(val, true, !isIncome)}`}
+                              >
+                                {hasVal
+                                  ? val.toLocaleString('es-ES', {
+                                      minimumFractionDigits: 0,
+                                      maximumFractionDigits: 2,
+                                    })
+                                  : ''}
+                              </td>
+                            );
+                          })}
+                          <td className="hidden 2xl:table-cell px-3 py-1.5 text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500 border-l border-zinc-200/50 dark:border-zinc-800">
+                            {formatAvg(detail.total)}
+                          </td>
                           <td
-                            className={`px-4 py-1.5 text-[11px] tabular-nums ${
+                            onClick={() =>
+                              inspectAnnual({
+                                flowType: type,
+                                category: group.name,
+                                concept: row.name,
+                                originKey: detail.originKey,
+                                originLabel: detail.originalName,
+                              })
+                            }
+                            title={`Media mensual: ${formatCurrency(round2(detail.total / avgDivisor))}/mes · Clic para ver apuntes`}
+                            className={`px-4 py-1.5 text-[11px] tabular-nums cursor-pointer hover:bg-[#007AFF]/10 transition-colors ${
                               !isIncome && detail.total < -ZERO_EPS
                                 ? 'text-emerald-600/80 dark:text-emerald-400/80'
                                 : 'text-zinc-500 dark:text-zinc-400'
@@ -848,23 +1011,42 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
         </div>
 
         <div className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
               Balance neto ({year})
             </span>
-            <span className="p-1.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+            <span className="p-1.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 shrink-0">
               <Wallet className="w-3.5 h-3.5" />
             </span>
           </div>
-          <p
-            className={`text-2xl font-semibold tracking-tight tabular-nums mt-3 ${
-              netYear >= 0
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-rose-600 dark:text-rose-400'
-            }`}
-          >
-            {loading ? '—' : formatCurrency(netYear)}
-          </p>
+          <div className="mt-3 flex items-baseline justify-between gap-2 flex-wrap">
+            <p
+              className={`text-2xl font-semibold tracking-tight tabular-nums ${
+                netYear >= 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              {loading ? '—' : formatCurrency(netYear)}
+            </p>
+            {!loading && savingsRateYear !== null && (
+              <span
+                className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-medium tabular-nums ${
+                  savingsRateYear >= 0
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                    : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                }`}
+                title="Tasa de ahorro anual: (Ingresos − Gastos) / Ingresos"
+              >
+                {savingsRateYear >= 0 ? 'Ahorro' : 'Déficit'}{' '}
+                {Math.abs(savingsRateYear).toLocaleString('es-ES', {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                })}
+                %
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="bg-[#007AFF]/10 dark:bg-[#007AFF]/15 p-5 rounded-xl border border-[#007AFF]/30 dark:border-[#007AFF]/35 shadow-[0_1px_2px_rgba(0,122,255,0.06)]">
@@ -915,6 +1097,12 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                       {m}
                     </th>
                   ))}
+                  <th
+                    className="hidden 2xl:table-cell px-3 py-3 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase min-w-[84px] border-l border-zinc-200/70 dark:border-zinc-800 bg-zinc-50/90 dark:bg-zinc-900"
+                    title={`Media mensual calculada sobre ${avgDivisor} meses con datos`}
+                  >
+                    Media/m
+                  </th>
                   <th className="px-4 py-3 text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 uppercase min-w-[105px] bg-zinc-100/80 dark:bg-zinc-800/80">
                     Total
                   </th>
@@ -923,7 +1111,7 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
               <tbody>
                 <tr className="bg-emerald-500/8 border-b border-zinc-200/70 dark:border-zinc-800">
                   <td
-                    colSpan={14}
+                    colSpan={15}
                     className="sticky left-0 z-10 px-4 py-2 text-left text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider"
                   >
                     Ingresos
@@ -933,7 +1121,7 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                   <RenderSection groups={data.income} type="income" />
                 ) : (
                   <tr>
-                    <td colSpan={14} className="py-4 text-center text-zinc-400 text-xs">
+                    <td colSpan={15} className="py-4 text-center text-zinc-400 text-xs">
                       Sin ingresos registrados
                     </td>
                   </tr>
@@ -948,18 +1136,27 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                       {!isZeroAmount(val) ? formatCurrency(val).replace('€', '') : '—'}
                     </td>
                   ))}
-                  <td className="px-4 py-2.5 text-[13px] tabular-nums text-emerald-800 dark:text-emerald-200">
+                  <td
+                    className="hidden 2xl:table-cell px-3 py-2.5 text-xs tabular-nums text-emerald-700/80 dark:text-emerald-300/80 border-l border-emerald-500/20"
+                    title={`Media mensual sobre ${avgDivisor} meses`}
+                  >
+                    {formatAvg(data.totalIncomeYear)}
+                  </td>
+                  <td
+                    className="px-4 py-2.5 text-[13px] tabular-nums text-emerald-800 dark:text-emerald-200"
+                    title={`Media mensual: ${formatCurrency(round2(data.totalIncomeYear / avgDivisor))}/mes`}
+                  >
                     {formatCurrency(data.totalIncomeYear)}
                   </td>
                 </tr>
 
                 <tr>
-                  <td colSpan={14} className="h-5 bg-zinc-50/70 dark:bg-zinc-950/40" />
+                  <td colSpan={15} className="h-5 bg-zinc-50/70 dark:bg-zinc-950/40" />
                 </tr>
 
                 <tr className="bg-rose-500/8 border-b border-zinc-200/70 dark:border-zinc-800">
                   <td
-                    colSpan={14}
+                    colSpan={15}
                     className="sticky left-0 z-10 px-4 py-2 text-left text-[11px] font-semibold text-rose-700 dark:text-rose-400 uppercase tracking-wider"
                   >
                     Gastos
@@ -969,7 +1166,7 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                   <RenderSection groups={data.expenses} type="expense" />
                 ) : (
                   <tr>
-                    <td colSpan={14} className="py-4 text-center text-zinc-400 text-xs">
+                    <td colSpan={15} className="py-4 text-center text-zinc-400 text-xs">
                       Sin gastos registrados
                     </td>
                   </tr>
@@ -984,7 +1181,16 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                       {!isZeroAmount(val) ? formatCurrency(val).replace('€', '') : '—'}
                     </td>
                   ))}
-                  <td className="px-4 py-2.5 text-[13px] tabular-nums text-zinc-900 dark:text-white">
+                  <td
+                    className="hidden 2xl:table-cell px-3 py-2.5 text-xs tabular-nums text-zinc-600 dark:text-zinc-400 border-l border-zinc-200 dark:border-zinc-700"
+                    title={`Media mensual sobre ${avgDivisor} meses`}
+                  >
+                    {formatAvg(data.totalExpenseYear)}
+                  </td>
+                  <td
+                    className="px-4 py-2.5 text-[13px] tabular-nums text-zinc-900 dark:text-white"
+                    title={`Media mensual: ${formatCurrency(round2(data.totalExpenseYear / avgDivisor))}/mes`}
+                  >
                     {formatCurrency(data.totalExpenseYear)}
                   </td>
                 </tr>
@@ -1006,9 +1212,18 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
                     );
                   })}
                   <td
+                    className={`hidden 2xl:table-cell px-3 py-3 text-xs tabular-nums border-l border-zinc-800 ${
+                      netYear >= 0 ? 'text-emerald-400/80' : 'text-rose-400/80'
+                    }`}
+                    title={`Media mensual sobre ${avgDivisor} meses`}
+                  >
+                    {formatAvg(netYear)}
+                  </td>
+                  <td
                     className={`px-4 py-3 text-sm tabular-nums ${
                       netYear >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
+                    title={`Media mensual: ${formatCurrency(round2(netYear / avgDivisor))}/mes`}
                   >
                     {formatCurrency(netYear)}
                   </td>

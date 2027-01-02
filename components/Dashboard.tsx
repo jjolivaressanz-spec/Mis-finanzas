@@ -15,6 +15,7 @@ import {
 import PeriodSelector from './PeriodSelector';
 import AccountSelector from './AccountSelector';
 import CompensarToggle from './CompensarToggle';
+import { MovementDrawerFilter } from './MovementDrawer';
 import { useFinanceData } from '../contexts/FinanceDataContext';
 import {
   ZERO_EPS,
@@ -32,10 +33,12 @@ interface DashboardProps {
   setFilter: (filter: FilterState) => void;
   selectedAccountId: string | null;
   onAccountChange: (accountId: string | null) => void;
+  onInspectMovements: (filter: MovementDrawerFilter) => void;
   onError: (msg: string) => void;
 }
 
 interface DetailRow {
+  originKey: string;
   originalName: string;
   count: number;
   total: number;
@@ -61,6 +64,13 @@ interface RenderCategoryGroupProps {
   isIncome: boolean;
   expandedKeys: Set<string>;
   onToggleRow: (category: string, concept: string) => void;
+  onInspect: (opts: {
+    flowType: 'income' | 'expense';
+    category: string;
+    concept?: string;
+    originKey?: string;
+    originLabel?: string;
+  }) => void;
 }
 
 const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
@@ -68,7 +78,9 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
   isIncome,
   expandedKeys,
   onToggleRow,
+  onInspect,
 }) => {
+  const flowType: 'income' | 'expense' = isIncome ? 'income' : 'expense';
   const accentText = isIncome
     ? 'text-emerald-700 dark:text-emerald-400'
     : 'text-zinc-900 dark:text-zinc-100';
@@ -78,7 +90,11 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
 
   return (
     <React.Fragment>
-      <tr className="bg-zinc-50/90 dark:bg-zinc-800/40">
+      <tr
+        onClick={() => onInspect({ flowType, category: group.name })}
+        title={`Ver apuntes de ${group.name}`}
+        className="bg-zinc-50/90 dark:bg-zinc-800/40 hover:bg-[#007AFF]/6 dark:hover:bg-[#007AFF]/10 cursor-pointer transition-colors"
+      >
         <td colSpan={4} className="px-5 py-2.5 border-b border-zinc-200/70 dark:border-zinc-800">
           <div className="flex justify-between items-center">
             <span className={`text-xs font-semibold ${accentText}`}>{group.name}</span>
@@ -111,10 +127,17 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
             >
               <td className="px-5 py-3">
                 <div
-                  className={`flex items-center gap-2.5 ${
-                    showDropdown ? 'cursor-pointer select-none group' : ''
-                  }`}
-                  onClick={() => showDropdown && onToggleRow(group.name, concept.name)}
+                  className="flex items-center gap-2.5 cursor-pointer select-none group"
+                  onClick={() =>
+                    showDropdown
+                      ? onToggleRow(group.name, concept.name)
+                      : onInspect({ flowType, category: group.name, concept: concept.name })
+                  }
+                  title={
+                    showDropdown
+                      ? 'Expandir orígenes del concepto'
+                      : `Ver apuntes de ${concept.name}`
+                  }
                 >
                   {showDropdown ? (
                     <div className="text-zinc-400 group-hover:text-zinc-700 dark:group-hover:text-zinc-200 transition-colors">
@@ -128,7 +151,7 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
                     <span className="w-3.5" />
                   )}
                   <div className="min-w-0">
-                    <span className="text-[13px] font-medium text-zinc-800 dark:text-zinc-200">
+                    <span className="text-[13px] font-medium text-zinc-800 dark:text-zinc-200 group-hover:text-[#007AFF] dark:group-hover:text-[#4DA3FF] transition-colors">
                       {concept.name}
                     </span>
                     {!showDropdown &&
@@ -145,12 +168,23 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
                 {concept.total < -ZERO_EPS ? '—' : formatPercent(concept.percentage)}
               </td>
               <td className="px-4 py-3 text-center">
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onInspect({ flowType, category: group.name, concept: concept.name })
+                  }
+                  title={`Ver los ${concept.count} apuntes de ${concept.name}`}
+                  className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 hover:bg-[#007AFF]/12 dark:bg-zinc-800 dark:hover:bg-[#007AFF]/20 text-zinc-600 hover:text-[#007AFF] dark:text-zinc-400 dark:hover:text-[#4DA3FF] tabular-nums transition-colors cursor-pointer"
+                >
                   {concept.count}
-                </span>
+                </button>
               </td>
               <td
-                className={`px-5 py-3 text-right text-[13px] tabular-nums font-medium ${
+                onClick={() =>
+                  onInspect({ flowType, category: group.name, concept: concept.name })
+                }
+                title={`Ver apuntes de ${concept.name}`}
+                className={`px-5 py-3 text-right text-[13px] tabular-nums font-medium cursor-pointer hover:underline decoration-[#007AFF]/50 underline-offset-2 ${
                   !isIncome && concept.total < -ZERO_EPS
                     ? 'text-emerald-600 dark:text-emerald-400'
                     : amountColor
@@ -164,7 +198,17 @@ const RenderCategoryGroup: React.FC<RenderCategoryGroupProps> = ({
               concept.details.map((detail, dIdx) => (
                 <tr
                   key={`${rowKey}-d-${dIdx}`}
-                  className="bg-zinc-50/40 dark:bg-zinc-900/40 border-b border-zinc-100/70 dark:border-zinc-800/50"
+                  onClick={() =>
+                    onInspect({
+                      flowType,
+                      category: group.name,
+                      concept: concept.name,
+                      originKey: detail.originKey,
+                      originLabel: detail.originalName,
+                    })
+                  }
+                  title={`Ver apuntes de "${detail.originalName}"`}
+                  className="bg-zinc-50/40 dark:bg-zinc-900/40 hover:bg-[#007AFF]/6 dark:hover:bg-[#007AFF]/10 cursor-pointer border-b border-zinc-100/70 dark:border-zinc-800/50 transition-colors"
                 >
                   <td className="px-5 py-2 pl-12">
                     <span className="text-xs text-zinc-500 dark:text-zinc-400 font-mono">
@@ -200,6 +244,7 @@ const Dashboard: React.FC<DashboardProps> = ({
   setFilter,
   selectedAccountId,
   onAccountChange,
+  onInspectMovements,
   onError,
 }) => {
   const {
@@ -315,8 +360,9 @@ const Dashboard: React.FC<DashboardProps> = ({
             .map((conName) => {
               const cData = conceptsObj[conName];
               const total = round2(cData.total);
-              const details: DetailRow[] = Object.values(cData.breakdown)
-                .map((entry) => ({
+              const details: DetailRow[] = Object.entries(cData.breakdown)
+                .map(([originKey, entry]) => ({
+                  originKey,
                   originalName: entry.label,
                   count: entry.count,
                   total: round2(entry.total),
@@ -391,7 +437,40 @@ const Dashboard: React.FC<DashboardProps> = ({
     setExpandedKeys(newExpanded);
   };
 
+  const handleInspect = (opts: {
+    flowType: 'income' | 'expense';
+    category: string;
+    concept?: string;
+    originKey?: string;
+    originLabel?: string;
+  }) => {
+    const monthLabel = getMonthName(filter.month);
+    const monthCap = monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1);
+    const title = opts.originLabel
+      ? opts.originLabel
+      : opts.concept
+      ? `${opts.category} · ${opts.concept}`
+      : opts.category;
+    onInspectMovements({
+      mode: 'drilldown',
+      title,
+      subtitle: `${monthCap} ${filter.year}`,
+      accountId: selectedAccountId,
+      year: filter.year,
+      month: filter.month,
+      category: opts.category,
+      concept: opts.concept,
+      originKey: opts.originKey,
+      flowType: opts.flowType,
+      compensarDevoluciones,
+    });
+  };
+
   const totalExpenses = gastosCategoria.reduce((sum, item) => sum + Math.abs(item.total_gastado), 0);
+  const savingsRate =
+    resumen && resumen.ingresos > ZERO_EPS
+      ? ((resumen.ingresos - resumen.gastos) / resumen.ingresos) * 100
+      : null;
 
   if (loading && movimientos.length === 0) {
     return (
@@ -493,23 +572,42 @@ const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             <div className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
                   Balance neto
                 </span>
-                <span className="p-1.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+                <span className="p-1.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 shrink-0">
                   <Wallet className="w-3.5 h-3.5" />
                 </span>
               </div>
-              <p
-                className={`text-2xl font-semibold tracking-tight tabular-nums mt-3 ${
-                  (resumen?.balance_neto || 0) >= 0
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-                }`}
-              >
-                {formatCurrency(resumen?.balance_neto || 0)}
-              </p>
+              <div className="mt-3 flex items-baseline justify-between gap-2 flex-wrap">
+                <p
+                  className={`text-2xl font-semibold tracking-tight tabular-nums ${
+                    (resumen?.balance_neto || 0) >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {formatCurrency(resumen?.balance_neto || 0)}
+                </p>
+                {savingsRate !== null && (
+                  <span
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-medium tabular-nums ${
+                      savingsRate >= 0
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                    }`}
+                    title="Tasa de ahorro mensual: (Ingresos − Gastos) / Ingresos"
+                  >
+                    {savingsRate >= 0 ? 'Ahorro' : 'Déficit'}{' '}
+                    {Math.abs(savingsRate).toLocaleString('es-ES', {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    })}
+                    %
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="bg-[#007AFF]/10 dark:bg-[#007AFF]/15 p-5 rounded-xl border border-[#007AFF]/30 dark:border-[#007AFF]/35 shadow-[0_1px_2px_rgba(0,122,255,0.06)]">
@@ -653,6 +751,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                         isIncome={true}
                         expandedKeys={expandedKeys}
                         onToggleRow={toggleRow}
+                        onInspect={handleInspect}
                       />
                     ))}
                     {tableData.expenses.length > 0 && (
@@ -672,6 +771,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                         isIncome={false}
                         expandedKeys={expandedKeys}
                         onToggleRow={toggleRow}
+                        onInspect={handleInspect}
                       />
                     ))}
                   </tbody>

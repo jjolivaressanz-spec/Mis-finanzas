@@ -38,6 +38,8 @@ interface BackupPayload {
     saldo?: number | null;
     categoria?: string | null;
     concepto_reducido?: string | null;
+    nota?: string | null;
+    clasificacion_manual?: boolean;
     cuenta_iban?: string | null;
   }[];
 }
@@ -85,6 +87,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
           saldo: m.saldo !== null && m.saldo !== undefined ? Number(m.saldo) : null,
           categoria: m.categoria,
           concepto_reducido: m.concepto_reducido ?? null,
+          nota: m.nota ?? null,
+          clasificacion_manual: Boolean(m.clasificacion_manual),
           cuenta_iban: m.cuenta_id ? ibanById.get(m.cuenta_id) ?? null : null,
         })),
       };
@@ -204,6 +208,14 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
           mas_datos: m.mas_datos ?? null,
           importe: m.importe,
           saldo: m.saldo ?? 0,
+          nota: m.nota ?? null,
+          clasificacion_manual: Boolean(m.clasificacion_manual),
+          ...(m.clasificacion_manual
+            ? {
+                categoria: m.categoria ?? 'Sin clasificar',
+                concepto_reducido: m.concepto_reducido ?? m.movimiento,
+              }
+            : {}),
           cuenta_id: m.cuenta_iban ? idByIban.get(m.cuenta_iban) ?? null : null,
         }));
         const { error } = await supabase.from('movimientos_bancarios').insert(batch);

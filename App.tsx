@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import Layout from './components/Layout';
 import Dashboard from './components/Dashboard';
 import Training from './components/Training';
@@ -7,6 +7,7 @@ import EvolutionStudies from './components/EvolutionStudies';
 import DictionaryManager from './components/DictionaryManager';
 import Accounts from './components/Accounts';
 import SettingsView from './components/SettingsView';
+import MovementDrawer, { MovementDrawerFilter } from './components/MovementDrawer';
 import { ViewState, FilterState, Toast } from './types';
 import { XCircle, CheckCircle2, Info, X, Loader2 } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
@@ -25,8 +26,31 @@ const App: React.FC = () => {
     month: new Date().getMonth() + 1,
   });
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [drawerFilter, setDrawerFilter] = useState<MovementDrawerFilter | null>(null);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
+
+  const openGlobalSearch = () => {
+    setDrawerFilter({
+      mode: 'search',
+      title: 'Buscador de movimientos',
+      subtitle: 'Busca en todo tu histórico por comercio, concepto, categoría o importe.',
+      accountId: selectedAccountId,
+    });
+  };
+
+  useEffect(() => {
+    if (!user) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openGlobalSearch();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, selectedAccountId]);
 
   const addToast = (message: string, type: Toast['type']) => {
     const id = Math.random().toString(36).substring(7);
@@ -50,6 +74,7 @@ const App: React.FC = () => {
             setFilter={setDashboardFilter}
             selectedAccountId={selectedAccountId}
             onAccountChange={setSelectedAccountId}
+            onInspectMovements={setDrawerFilter}
             onError={(msg) => addToast(msg, 'error')}
           />
         );
@@ -65,6 +90,7 @@ const App: React.FC = () => {
           <AnnualAnalysis
             selectedAccountId={selectedAccountId}
             onAccountChange={setSelectedAccountId}
+            onInspectMovements={setDrawerFilter}
             onError={(msg) => addToast(msg, 'error')}
           />
         );
@@ -106,9 +132,19 @@ const App: React.FC = () => {
 
   return (
     <>
-      <Layout currentView={currentView} onNavigate={setCurrentView}>
+      <Layout
+        currentView={currentView}
+        onNavigate={setCurrentView}
+        onOpenSearch={openGlobalSearch}
+      >
         {renderView()}
       </Layout>
+
+      <MovementDrawer
+        filter={drawerFilter}
+        onClose={() => setDrawerFilter(null)}
+        onNotify={addToast}
+      />
 
       {/* Minimal Floating Toasts */}
       <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2">

@@ -1,0 +1,26 @@
+{
+  "name": "FinanzasPro — Mis Finanzas",
+  "short_name": "FinanzasPro",
+  "description": "Contabilidad personal, control multi-cuenta y análisis financiero.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f7f8fa",
+  "theme_color": "#007AFF",
+  "lang": "es-ES",
+  "icons": [
+    {
+      "src": "/app-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

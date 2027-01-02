@@ -42,6 +42,8 @@ export interface MovimientoRaw {
   saldo?: number | null;
   categoria: string;
   concepto_reducido?: string | null;
+  nota?: string | null;
+  clasificacion_manual?: boolean;
   anyo: number;
   mes: number;
   mes_nombre?: string | null;
