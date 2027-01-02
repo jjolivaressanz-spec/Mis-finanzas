@@ -356,7 +356,7 @@ const DictionaryManager: React.FC<DictionaryManagerProps> = ({ onNotify }) => {
                           {rule.patron}
                         </code>
                         {rule.es_generica && (
-                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-500 dark:text-zinc-400">
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 text-amber-800 dark:text-amber-300">
                             Genérica
                           </span>
                         )}

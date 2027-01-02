@@ -5,6 +5,7 @@ import Training from './components/Training';
 import AnnualAnalysis from './components/AnnualAnalysis';
 import EvolutionStudies from './components/EvolutionStudies';
 import DictionaryManager from './components/DictionaryManager';
+import ManualEntries from './components/ManualEntries';
 import Accounts from './components/Accounts';
 import SettingsView from './components/SettingsView';
 import MovementDrawer, { MovementDrawerFilter } from './components/MovementDrawer';
@@ -106,6 +107,8 @@ const App: React.FC = () => {
         return <Training onNotify={addToast} />;
       case 'dictionary':
         return <DictionaryManager onNotify={addToast} />;
+      case 'manual':
+        return <ManualEntries onNotify={addToast} />;
       case 'import':
         return (
           <Suspense

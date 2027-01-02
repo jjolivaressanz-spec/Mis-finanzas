@@ -71,6 +71,7 @@ export type ViewState =
   | 'evolution'
   | 'training'
   | 'dictionary'
+  | 'manual'
   | 'import'
   | 'settings';
 

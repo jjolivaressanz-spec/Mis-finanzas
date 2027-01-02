@@ -100,6 +100,7 @@ flowchart LR
 | `components/EvolutionStudies.tsx` | Vista | **Estudios de Evolución**: comparativa interanual por categoría y concepto con gráfico de barras agrupadas y variación porcentual. |
 | `components/Training.tsx` | Vista | **Entrenar Clasificador**: bandeja de apuntes sin regla coincidente con filtros avanzados y modal de creación rápida de reglas + reprocesado automático. |
 | `components/DictionaryManager.tsx` | Vista | **Diccionario de Reglas**: catálogo completo de reglas, buscador, filtros por categoría y origen (genérica vs. personalizada), alta/edición/borrado y botón de reprocesado histórico. |
+| `components/ManualEntries.tsx` | Vista | **Apuntes Manuales**: auditoría centralizada de excepciones puntuales (`clasificacion_manual`) y apuntes con nota personal, con filtros, edición directa y botón **Volver a automático**. |
 | `components/ImportDashboard.tsx` | Vista *(lazy)* | **Importar Apuntes**: carga arrastrar/soltar de Excel/CSV, detección automática de IBAN, corte anti-duplicados por fecha, previsualización paginada, gestión rápida de cuentas y guardado en lotes. |
 | `components/SettingsView.tsx` | Vista | **Ajustes y Copia de Seguridad**: contadores de estado, exportación/restauración completa en `.json` y acciones destructivas de mantenimiento con doble confirmación. |
 | `components/AccountSelector.tsx` | Control | Selector desplegable de cuenta (`Todas las cuentas` o una cuenta específica). |

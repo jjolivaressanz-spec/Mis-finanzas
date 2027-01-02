@@ -13,10 +13,12 @@ import {
   BarChart3,
   Settings,
   Search,
+  Pin,
 } from 'lucide-react';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ViewState } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import { useFinanceData } from '../contexts/FinanceDataContext';
 
 interface NavItem {
   id: ViewState;
@@ -51,6 +53,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'training', label: 'Entrenar Clasificador', icon: BrainCircuit },
       { id: 'dictionary', label: 'Diccionario', icon: BookOpen },
+      { id: 'manual', label: 'Apuntes Manuales', icon: Pin },
     ],
   },
   {
@@ -66,6 +69,15 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, onOpenSearch, 
   const [isSidebarOpen, setSidebarOpen] = React.useState(false);
   const [isDarkMode, setIsDarkMode] = React.useState(false);
   const { signOut, user } = useAuth();
+  const { movimientos } = useFinanceData();
+
+  const manualEntriesCount = useMemo(
+    () =>
+      movimientos.filter(
+        (m) => m.clasificacion_manual || Boolean(m.nota && m.nota.trim())
+      ).length,
+    [movimientos]
+  );
 
   React.useEffect(() => {
     if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
@@ -106,7 +118,12 @@ const Layout: React.FC<LayoutProps> = ({ currentView, onNavigate, onOpenSearch, 
                     strokeWidth={2.1}
                     className="w-[17px] h-[17px] shrink-0 text-[#007AFF] dark:text-[#0A84FF]"
                   />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate flex-1">{item.label}</span>
+                  {item.id === 'manual' && manualEntriesCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums bg-[#007AFF]/12 text-[#007AFF] dark:text-[#4DA3FF] shrink-0">
+                      {manualEntriesCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
