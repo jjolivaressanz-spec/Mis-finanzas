@@ -301,25 +301,27 @@ const Accounts: React.FC<AccountsProps> = ({ onError, onNotify }) => {
 
       {/* Tarjetas de Cuentas + Patrimonio Neto */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {/* Patrimonio Neto primero — card protagonista oscura sobria */}
-        <div className="bg-zinc-900 dark:bg-zinc-900 p-5 rounded-xl border border-zinc-800 text-white flex flex-col justify-between">
+        {/* Patrimonio Neto primero — tono azul suave coherente con el resto de dashboards */}
+        <div className="bg-[#007AFF]/10 dark:bg-[#007AFF]/15 p-5 rounded-xl border border-[#007AFF]/30 dark:border-[#007AFF]/35 shadow-[0_1px_2px_rgba(0,122,255,0.06)] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-400">Patrimonio Neto</span>
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300">
+            <span className="text-xs font-medium text-[#007AFF] dark:text-[#4DA3FF]">Patrimonio Neto</span>
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#007AFF]/15 dark:bg-[#007AFF]/20 text-[#007AFF] dark:text-[#4DA3FF]">
               {resumen.cuentas.length === 0
                 ? 'Sin cuentas'
                 : `${resumen.cuentas.length} cuenta${resumen.cuentas.length === 1 ? '' : 's'}`}
             </span>
           </div>
           <div className="mt-4">
-            <p className="text-3xl font-semibold tracking-tight tabular-nums">
+            <p className="text-3xl font-semibold tracking-tight tabular-nums text-[#0062CC] dark:text-[#66B2FF]">
               {loading ? (
-                <span className="inline-block h-8 w-36 bg-zinc-800 rounded animate-pulse" />
+                <span className="inline-block h-8 w-36 bg-[#007AFF]/20 rounded animate-pulse" />
               ) : (
                 formatCurrency(resumen.patrimonio)
               )}
             </p>
-            <p className="text-xs text-zinc-400 mt-1.5">Suma consolidada de saldos bancarios</p>
+            <p className="text-xs text-[#007AFF]/80 dark:text-[#4DA3FF]/80 mt-1.5">
+              Suma consolidada de saldos bancarios
+            </p>
           </div>
         </div>
 

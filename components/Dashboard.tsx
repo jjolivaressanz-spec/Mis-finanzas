@@ -512,14 +512,16 @@ const Dashboard: React.FC<DashboardProps> = ({
               </p>
             </div>
 
-            <div className="bg-zinc-900 dark:bg-zinc-900 p-5 rounded-xl border border-zinc-800 text-white">
+            <div className="bg-[#007AFF]/10 dark:bg-[#007AFF]/15 p-5 rounded-xl border border-[#007AFF]/30 dark:border-[#007AFF]/35 shadow-[0_1px_2px_rgba(0,122,255,0.06)]">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-zinc-400 truncate">{patrimonioLabel}</span>
-                <span className="p-1.5 rounded-md bg-zinc-800 text-zinc-300 shrink-0">
+                <span className="text-xs font-medium text-[#007AFF] dark:text-[#4DA3FF] truncate">
+                  {patrimonioLabel}
+                </span>
+                <span className="p-1.5 rounded-md bg-[#007AFF]/15 dark:bg-[#007AFF]/20 text-[#007AFF] dark:text-[#4DA3FF] shrink-0">
                   <Landmark className="w-3.5 h-3.5" />
                 </span>
               </div>
-              <p className="text-2xl font-semibold tracking-tight tabular-nums text-white mt-3">
+              <p className="text-2xl font-semibold tracking-tight tabular-nums text-[#0062CC] dark:text-[#66B2FF] mt-3">
                 {patrimonio === null ? '—' : formatCurrency(patrimonio)}
               </p>
             </div>

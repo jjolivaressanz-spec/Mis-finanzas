@@ -10,6 +10,7 @@ import {
   Minimize2,
   Maximize2,
   Wallet,
+  Landmark,
 } from 'lucide-react';
 import YearSelector from './YearSelector';
 import AccountSelector from './AccountSelector';
@@ -65,7 +66,8 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
   onAccountChange,
   onError,
 }) => {
-  const { movimientos, cuentas, loading, error, compensarDevoluciones } = useFinanceData();
+  const { movimientos, cuentas, resumenCuentas, loading, error, compensarDevoluciones } =
+    useFinanceData();
   const [year, setYear] = useState(new Date().getFullYear());
   const [isReducedView, setIsReducedView] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
@@ -221,6 +223,20 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
   const selectedAccountAlias = selectedAccountId
     ? cuentas.find((c) => c.id === selectedAccountId)?.alias ?? null
     : null;
+
+  const { patrimonio, patrimonioLabel } = useMemo(() => {
+    if (selectedAccountId) {
+      const cuenta = resumenCuentas.cuentas.find((c) => c.id === selectedAccountId);
+      return {
+        patrimonio: cuenta ? cuenta.saldo : null,
+        patrimonioLabel: cuenta ? `Saldo · ${cuenta.alias}` : 'Saldo Cuenta',
+      };
+    }
+    return {
+      patrimonio: resumenCuentas.patrimonio,
+      patrimonioLabel: 'Patrimonio',
+    };
+  }, [resumenCuentas, selectedAccountId]);
 
   const generatePDF = async () => {
     const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
@@ -801,18 +817,18 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
         </div>
       </div>
 
-      {/* KPIs anuales */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* KPIs anuales (mismo criterio que Análisis Mensual) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Ingresos totales ({year})
+              Ingresos ({year})
             </span>
             <span className="p-1.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
               <ArrowUpRight className="w-3.5 h-3.5" />
             </span>
           </div>
-          <p className="text-2xl font-semibold tracking-tight tabular-nums text-emerald-600 dark:text-emerald-400 mt-2.5">
+          <p className="text-2xl font-semibold tracking-tight tabular-nums text-emerald-600 dark:text-emerald-400 mt-3">
             {loading ? '—' : formatCurrency(data.totalIncomeYear)}
           </p>
         </div>
@@ -820,30 +836,48 @@ const AnnualAnalysis: React.FC<AnnualAnalysisProps> = ({
         <div className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Gastos totales ({year})
+              Gastos ({year})
             </span>
             <span className="p-1.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400">
               <ArrowDownRight className="w-3.5 h-3.5" />
             </span>
           </div>
-          <p className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-50 mt-2.5">
+          <p className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-50 mt-3">
             {loading ? '—' : formatCurrency(data.totalExpenseYear)}
           </p>
         </div>
 
-        <div className="bg-zinc-900 dark:bg-zinc-900 p-5 rounded-xl border border-zinc-800 text-white">
+        <div className="bg-white dark:bg-zinc-900 p-5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-400">Balance neto ({year})</span>
-            <span className="p-1.5 rounded-md bg-zinc-800 text-zinc-300">
+            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              Balance neto ({year})
+            </span>
+            <span className="p-1.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
               <Wallet className="w-3.5 h-3.5" />
             </span>
           </div>
           <p
-            className={`text-2xl font-semibold tracking-tight tabular-nums mt-2.5 ${
-              netYear >= 0 ? 'text-emerald-400' : 'text-rose-400'
+            className={`text-2xl font-semibold tracking-tight tabular-nums mt-3 ${
+              netYear >= 0
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-rose-600 dark:text-rose-400'
             }`}
           >
             {loading ? '—' : formatCurrency(netYear)}
+          </p>
+        </div>
+
+        <div className="bg-[#007AFF]/10 dark:bg-[#007AFF]/15 p-5 rounded-xl border border-[#007AFF]/30 dark:border-[#007AFF]/35 shadow-[0_1px_2px_rgba(0,122,255,0.06)]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#007AFF] dark:text-[#4DA3FF] truncate">
+              {patrimonioLabel}
+            </span>
+            <span className="p-1.5 rounded-md bg-[#007AFF]/15 dark:bg-[#007AFF]/20 text-[#007AFF] dark:text-[#4DA3FF] shrink-0">
+              <Landmark className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <p className="text-2xl font-semibold tracking-tight tabular-nums text-[#0062CC] dark:text-[#66B2FF] mt-3">
+            {loading || patrimonio === null ? '—' : formatCurrency(patrimonio)}
           </p>
         </div>
       </div>

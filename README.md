@@ -1,20 +1,31 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Mis-finanzas (FinanzasPro)
 
-# Run and deploy your AI Studio app
+Aplicación web de contabilidad y análisis financiero personal construida con **React 19, TypeScript, Vite, Tailwind CSS, Recharts y Supabase**, alineada funcional y visualmente con **ContabilidadMac**.
 
-This contains everything you need to run your app locally.
+## Características principales
 
-View your app in AI Studio: https://ai.studio/apps/drive/1cWhxYd0ZjKsFdiybCxieZNC7RyOV8sIW
+- **4 Dashboards interactivos**: *Análisis Mensual*, *Estado de Cuentas* (multi-cuenta IBAN + evolución 24 meses + patrimonio anual), *Análisis Anual* (matriz Ene–Dic con exportación a PDF) y *Estudios de Evolución* interanuales.
+- **Compensación contable de devoluciones**: interruptor sincronizado en los análisis para descontar reembolsos de sus categorías de gasto y ocultar filas compensadas a `0 €`, manteniendo siempre el balance neto exacto.
+- **Motor de clasificación inteligente**: reglas genéricas (subcadena) y personalizadas (palabra completa), bandeja de entrenamiento rápido y reprocesado histórico optimizado en PostgreSQL.
+- **Importación Excel/CSV segura**: detección automática de IBAN, corte anti-duplicados por fecha y gestión integrada de cuentas.
+- **Copias de seguridad JSON**: exportación instantánea y restauración completa de cuentas, reglas y movimientos.
+- **Rendimiento instantáneo**: hidratación en una única RPC de Supabase (`obtener_snapshot_financiero()`), caché en memoria por sesión y code-splitting de librerías pesadas (`xlsx`, `jsPDF`).
 
-## Run Locally
+## Documentación completa
 
-**Prerequisites:**  Node.js
+Consulta el inventario detallado de archivos, esquema de Supabase, arquitectura y explicación funcional de cada dashboard en:
 
+- **[docs/DOCUMENTACION.md](./docs/DOCUMENTACION.md)**
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Ejecución local
+
+```bash
+npm install
+npm run dev
+```
+
+La aplicación arranca por defecto en `http://localhost:3000/`. Para compilar a producción:
+
+```bash
+npm run build
+```
